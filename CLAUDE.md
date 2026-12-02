@@ -6,8 +6,11 @@ LG G1. It speaks the soundbar's Bluetooth serial protocol, through the
 `lg-soundbar-bluetooth` library. It complements the built-in Wi-Fi `lg_soundbar`
 integration and follows its user-facing conventions (input and sound mode
 names). Distributed through Home Assistant's Marketplace (which replaced
-HACS in 2026.11; only the latest Home Assistant is supported); may be
-proposed for Home Assistant core later, which needs the library on PyPI and core PRs opened by the user.
+HACS in 2026.11; only the latest Home Assistant is supported), its long-term
+home: since December 2026 Home Assistant Core takes new integrations only by
+invitation. Bluetooth Classic support in Core's `bluetooth` integration is a
+separate proposal (`docs/architecture.md`); any core PRs are opened by the
+user.
 
 ## Git workflow
 
