@@ -113,6 +113,19 @@
         "name": "Woofer level"
       }
     },
+    "select": {
+      "speaker_test": {
+        "name": "Speaker test",
+        "state": {
+          "all": "All speakers",
+          "main": "Main only",
+          "subwoofer": "Subwoofer only",
+          "rear_left": "Rear left only",
+          "rear_right": "Rear right only",
+          "rears": "Rears only"
+        }
+      }
+    },
     "sensor": {
       "audio_format": {
         "name": "Audio format"
