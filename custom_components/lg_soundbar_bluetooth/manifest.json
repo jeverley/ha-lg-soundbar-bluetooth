@@ -22,7 +22,7 @@
   ],
   "requirements": [
     "bluetooth-classic==0.9.1",
-    "lg-soundbar-bluetooth==0.6.0"
+    "lg-soundbar-bluetooth==0.7.0"
   ],
-  "version": "1.0.2"
+  "version": "1.0.4"
 }

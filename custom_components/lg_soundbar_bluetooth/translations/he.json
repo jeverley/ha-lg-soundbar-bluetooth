@@ -1,0 +1,201 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "המכשיר כבר מוגדר"
+    },
+    "error": {
+      "cannot_connect": "ההתחברות נכשלה",
+      "invalid_address": "יש להזין כתובת Bluetooth, למשל AA:BB:CC:DD:EE:FF.",
+      "pairing_failed": "הצימוד נכשל. יש לוודא שהסאונדבר במצב צימוד Bluetooth וקרוב למארח של Home Assistant, ולנסות שוב.",
+      "unknown": "שגיאה לא צפויה"
+    },
+    "progress": {
+      "scanning": "מחפש סאונדברים של LG בסביבה. זה לוקח כ-15 שניות.",
+      "pairing": "מתבצע צימוד עם {name}."
+    },
+    "step": {
+      "user": {
+        "title": "הכנת הסאונדבר",
+        "description": "1. יש להדליק את הסאונדבר.\n2. יש להעביר אותו למצב צימוד Bluetooth: ברוב הסאונדברים של LG, לוחצים על **Function** עד שבתצוגה מופיע **BT**.\n3. אם טלפון מחובר לסאונדבר, יש לנתק אותו.\n\nלאחר מכן יש לבחור **המשך** כדי לחפש אותו. זה לוקח כ-15 שניות."
+      },
+      "pick": {
+        "title": "בחירת הסאונדבר",
+        "description": "נמצאו סאונדברים של LG: {count}.\n\nאם הסאונדבר לא מופיע, יש לוודא שהוא במצב צימוד Bluetooth ולהתחיל מחדש, או להזין את כתובת ה-Bluetooth שלו.",
+        "data": {
+          "address": "סאונדבר"
+        },
+        "data_description": {
+          "address": "הסאונדבר להגדרה, או כתובת ה-Bluetooth שלו."
+        }
+      },
+      "pair": {
+        "title": "צימוד עם הסאונדבר",
+        "description": "יש להשאיר את הסאונדבר במצב צימוד Bluetooth (בתצוגה מופיע **BT**), ולבחור **המשך** כדי לבצע צימוד עם {name}."
+      },
+      "connect": {
+        "title": "התחברות אל הסאונדבר",
+        "description": "לא ניתן להתחבר אל {name}.\n\nיש לוודא שהוא דולק וקרוב למארח של Home Assistant, ולבחור **המשך** כדי לנסות שוב."
+      },
+      "options": {
+        "title": "בחירת אפשרויות",
+        "description": "איך Home Assistant מתחבר אל {name}, ולאיזו כניסה הסאונדבר יעבור כש-Home Assistant מדליק אותו. אפשר לשנות את ההגדרות האלה בהמשך באפשרויות של האינטגרציה.",
+        "data": {
+          "turn_on_input": "כניסה בהדלקה",
+          "auto_connect": "חיבור אוטומטי",
+          "scan_interval": "מרווח סריקה"
+        },
+        "data_description": {
+          "turn_on_input": "הכניסה שאליה הסאונדבר עובר אחרי ש-Home Assistant מדליק אותו (הוא מתעורר על Bluetooth). \"הכניסה האחרונה\" מחזירה אותו לכניסה שבה נראה לאחרונה; \"ברירת מחדל\" משאירה אותו על Bluetooth.",
+          "auto_connect": "התחברות כשהסאונדבר נדלק, ובעליית Home Assistant אם הוא דולק. ההתחברות מעבירה את הסאונדבר ל-Bluetooth לרגע ומנתקת ממנו מכשירים מחוברים אחרים.",
+          "scan_interval": "כל כמה זמן לבדוק אם הסאונדבר דולק, כל עוד Home Assistant לא מחובר אליו. הבדיקה לא מעירה את הסאונדבר."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "אפשרויות הסאונדבר",
+        "data": {
+          "turn_on_input": "כניסה בהדלקה",
+          "auto_connect": "חיבור אוטומטי",
+          "scan_interval": "מרווח סריקה"
+        },
+        "data_description": {
+          "turn_on_input": "הכניסה שאליה הסאונדבר עובר אחרי ש-Home Assistant מדליק אותו (הוא מתעורר על Bluetooth). \"הכניסה האחרונה\" מחזירה אותו לכניסה שבה נראה לאחרונה; \"ברירת מחדל\" משאירה אותו על Bluetooth.",
+          "auto_connect": "התחברות כשהסאונדבר נדלק, ובעליית Home Assistant אם הוא דולק. ההתחברות מעבירה את הסאונדבר ל-Bluetooth לרגע ומנתקת ממנו מכשירים מחוברים אחרים.",
+          "scan_interval": "כל כמה זמן לבדוק אם הסאונדבר דולק, כל עוד Home Assistant לא מחובר אליו. הבדיקה לא מעירה את הסאונדבר."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "woofer_connected": {
+        "name": "סאב-וופר"
+      },
+      "rear_connected": {
+        "name": "רמקולים אחוריים"
+      }
+    },
+    "number": {
+      "av_sync": {
+        "name": "סנכרון תמונה וקול"
+      },
+      "bass": {
+        "name": "בס"
+      },
+      "center_level": {
+        "name": "עוצמת ערוץ מרכזי"
+      },
+      "dialogue_level": {
+        "name": "שליטה בדיבור"
+      },
+      "middle": {
+        "name": "תדרים אמצעיים"
+      },
+      "overhead_level": {
+        "name": "עוצמת רמקולים עליונים"
+      },
+      "rear_level": {
+        "name": "עוצמת רמקולים אחוריים"
+      },
+      "side_level": {
+        "name": "עוצמת רמקולי צד"
+      },
+      "sleep_timer": {
+        "name": "טיימר שינה"
+      },
+      "treble": {
+        "name": "טרבל"
+      },
+      "woofer_level": {
+        "name": "עוצמת סאב-וופר"
+      }
+    },
+    "select": {
+      "speaker_test": {
+        "name": "בדיקת רמקולים",
+        "state": {
+          "all": "כל הרמקולים",
+          "main": "ראשי בלבד",
+          "subwoofer": "סאב-וופר בלבד",
+          "rear_left": "אחורי שמאלי בלבד",
+          "rear_right": "אחורי ימני בלבד",
+          "rears": "אחוריים בלבד"
+        }
+      }
+    },
+    "sensor": {
+      "audio_format": {
+        "name": "פורמט שמע"
+      }
+    },
+    "switch": {
+      "auto_display": {
+        "name": "תצוגה אוטומטית"
+      },
+      "auto_power": {
+        "name": "הדלקה אוטומטית"
+      },
+      "auto_volume": {
+        "name": "עוצמה אוטומטית"
+      },
+      "connected": {
+        "name": "מחובר"
+      },
+      "drc": {
+        "name": "דחיסת טווח דינמי"
+      },
+      "neural_x": {
+        "name": "Neural:X"
+      },
+      "night_mode": {
+        "name": "מצב לילה"
+      },
+      "surround": {
+        "name": "צליל היקפי"
+      },
+      "tv_remote": {
+        "name": "שליטה בשלט הטלוויזיה"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "לא ניתן להתחבר אל הסאונדבר בכתובת {address}. יש לוודא שהוא דולק ומצומד."
+    },
+    "command_failed": {
+      "message": "הסאונדבר לא קיבל את הפקודה: {error}"
+    },
+    "volume_unknown": {
+      "message": "הסאונדבר עדיין לא דיווח על העוצמה שלו."
+    },
+    "unknown_source": {
+      "message": "אין בסאונדבר כניסה בשם {source}."
+    },
+    "unknown_sound_mode": {
+      "message": "אין בסאונדבר מצב סאונד בשם {sound_mode}."
+    },
+    "locked_by_special_mode": {
+      "message": "הסאונדבר לא מאפשר את השינוי הזה כל עוד {mode} פעיל."
+    },
+    "needs_dts_x": {
+      "message": "אפשר לשנות את השליטה בדיבור רק כש-DTS:X פעיל."
+    }
+  },
+  "selector": {
+    "turn_on_input": {
+      "options": {
+        "last": "הכניסה האחרונה",
+        "default": "ברירת מחדל"
+      }
+    }
+  },
+  "issues": {
+    "emergency_mode": {
+      "title": "{name} במצב חירום",
+      "description": "{name} מדווח על מצב חירום, שעדכון קושחה שנכשל עלול להשאיר אותו בו. עד שהוא ישוחזר, אין בו פקדים אחרים.\n\nיש לפתוח בטלפון את היישום Sound Bar של LG ולהתחבר אל הסאונדבר: היישום מציע עדכון שחזור. ההתראה הזאת תיעלם כשהסאונדבר ידווח על מצב רגיל."
+    }
+  }
+}
