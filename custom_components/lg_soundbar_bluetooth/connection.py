@@ -60,6 +60,7 @@ from .const import (
     FEATURE_NIGHT_MODE,
     FEATURE_REAR_STATE,
     FEATURE_SLEEP_TIMER,
+    FEATURE_SPEAKER_MUTE,
     FEATURE_SWITCHES,
     FEATURE_TONE,
     FEATURE_TONE_MIDDLE,
@@ -124,6 +125,12 @@ def features_from_state(
     result[FEATURE_REAR_STATE] = (
         _answered(stored, FEATURE_REAR_STATE, state.rear_connected)
         and state.asks_rear_state
+    )
+    # Offered by the feature flags; without them, as stored before.
+    result[FEATURE_SPEAKER_MUTE] = (
+        state.speaker_mute_supported
+        if state.features is not None
+        else bool(stored.get(FEATURE_SPEAKER_MUTE))
     )
     return result
 

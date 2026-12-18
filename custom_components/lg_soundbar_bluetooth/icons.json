@@ -54,6 +54,11 @@
         "default": "mdi:smoke-detector"
       }
     },
+    "select": {
+      "speaker_test": {
+        "default": "mdi:speaker-wireless"
+      }
+    },
     "sensor": {
       "audio_format": {
         "default": "mdi:music-note"

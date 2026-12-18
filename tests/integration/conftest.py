@@ -30,6 +30,7 @@ FEATURES = {
     "sleep_timer": False,
     "woofer_state": True,
     "rear_state": False,
+    "speaker_mute": True,
 }
 
 
