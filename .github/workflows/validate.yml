@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Daily, so a new Home Assistant release is tested within about a day.
+  schedule:
+    - cron: "17 4 * * *"
   workflow_dispatch:
 
 jobs:
@@ -13,12 +16,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-      - run: pip install pytest-homeassistant-custom-component pytest-asyncio ruff mypy
+          python-version: "3.14"
+      - run: pip install "pytest-homeassistant[bluetooth]" ruff mypy
       # The integration's own requirements, as pinned in its manifest.
       - run: >-
           pip install $(python -c "import json;
           print(' '.join(json.load(open('custom_components/lg_soundbar_bluetooth/manifest.json'))['requirements']))")
+      - run: python .github/scripts/check_ha_version.py
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy -p custom_components.lg_soundbar_bluetooth
