@@ -19,7 +19,7 @@ from bluetooth_classic import (
     DeviceNotFoundError,
     PairingError,
 )
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -232,7 +232,7 @@ class LGSoundbarBluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
             selector = TextSelector()
         return self.async_show_form(
             step_id="pick",
-            data_schema=vol.Schema({vol.Required(CONF_ADDRESS): selector}),
+            data_schema=probatio.Schema({probatio.Required(CONF_ADDRESS): selector}),
             errors=errors,
             description_placeholders={"count": str(len(choices))},
         )
@@ -343,7 +343,7 @@ class LGSoundbarBluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
         return self._name or self._address or DEFAULT_NAME
 
 
-def options_schema(sources: list[str], current: Mapping[str, Any]) -> vol.Schema:
+def options_schema(sources: list[str], current: Mapping[str, Any]) -> probatio.Schema:
     """Return the options form, with the current choices as defaults."""
     # The inputs are stored on each connection, so they are known while the
     # soundbar is off.
@@ -355,23 +355,25 @@ def options_schema(sources: list[str], current: Mapping[str, Any]) -> vol.Schema
     turn_on_input = current.get(CONF_TURN_ON_INPUT, DEFAULT_TURN_ON_INPUT)
     if turn_on_input not in (TURN_ON_LAST, TURN_ON_DEFAULT, *sources):
         turn_on_input = DEFAULT_TURN_ON_INPUT
-    return vol.Schema(
+    return probatio.Schema(
         {
-            vol.Required(CONF_TURN_ON_INPUT, default=turn_on_input): SelectSelector(
+            probatio.Required(
+                CONF_TURN_ON_INPUT, default=turn_on_input
+            ): SelectSelector(
                 SelectSelectorConfig(
                     options=choices,
                     mode=SelectSelectorMode.DROPDOWN,
                     translation_key=CONF_TURN_ON_INPUT,
                 )
             ),
-            vol.Required(
+            probatio.Required(
                 CONF_AUTO_CONNECT,
                 default=current.get(CONF_AUTO_CONNECT, DEFAULT_AUTO_CONNECT),
             ): BooleanSelector(),
-            vol.Required(
+            probatio.Required(
                 CONF_SCAN_INTERVAL,
                 default=current.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-            ): vol.All(
+            ): probatio.All(
                 NumberSelector(
                     NumberSelectorConfig(
                         min=MIN_SCAN_INTERVAL,
@@ -381,7 +383,7 @@ def options_schema(sources: list[str], current: Mapping[str, Any]) -> vol.Schema
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Coerce(int),
+                probatio.Coerce(int),
             ),
         }
     )

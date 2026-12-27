@@ -11,7 +11,7 @@ from bluetooth_classic import BluetoothClassicError, ClassicDevice, PairingError
 from lg_soundbar_bluetooth import SPP_UUID
 from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.config_flow import (
     async_ensure_paired,

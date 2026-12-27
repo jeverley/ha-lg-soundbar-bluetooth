@@ -11,7 +11,7 @@ from lg_soundbar_bluetooth import (
 )
 from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar, Frame
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.connection import features_from_state
 from custom_components.lg_soundbar_bluetooth.const import (
@@ -138,7 +138,9 @@ async def test_entities_reflect_soundbar(
     assert hass.states.get("switch.lg_g1_xx_surround_sound").state == STATE_ON
     assert hass.states.get(NIGHT).state == STATE_OFF
 
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, ADDRESS)})
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, ADDRESS), config_entry.entry_id
+    )
     assert (device.manufacturer, device.model) == ("LG Electronics", "G1")
 
 
@@ -356,7 +358,9 @@ async def test_device_model_comes_from_the_firmware(
 ) -> None:
     mock_client.model = "G1X"
     await setup(hass, config_entry)
-    device = device_registry.async_get_device(identifiers={(DOMAIN, ADDRESS)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ADDRESS), config_entry.entry_id
+    )
     assert device.model == "G1X"
     assert config_entry.data[CONF_MODEL] == "G1X"
     await hass.config_entries.async_unload(config_entry.entry_id)
@@ -365,7 +369,9 @@ async def test_device_model_comes_from_the_firmware(
     device_registry.async_update_device(device.id, model=None)
     mock_client.off = True
     await setup(hass, config_entry, connected=False)
-    device = device_registry.async_get_device(identifiers={(DOMAIN, ADDRESS)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ADDRESS), config_entry.entry_id
+    )
     assert device.model == "G1X"
     await hass.config_entries.async_unload(config_entry.entry_id)
 
@@ -378,7 +384,9 @@ async def test_device_model_falls_back_to_the_bluetooth_name(
 ) -> None:
     mock_client.off = True
     await setup(hass, config_entry, connected=False)
-    device = device_registry.async_get_device(identifiers={(DOMAIN, ADDRESS)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ADDRESS), config_entry.entry_id
+    )
     assert device.model == "G1"
     await hass.config_entries.async_unload(config_entry.entry_id)
 
@@ -518,7 +526,9 @@ async def test_extras_from_a_g1(
     assert hass.states.get("number.lg_g1_xx_sleep_timer") is None
     assert hass.states.get("binary_sensor.lg_g1_xx_rear_speakers") is None
     assert hass.states.get("sensor.lg_g1_xx_audio_format") is None
-    device = device_registry.async_get_device(identifiers={(DOMAIN, ADDRESS)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ADDRESS), config_entry.entry_id
+    )
     assert device.sw_version == "MICOM M2103110, MAIN B210414A"
 
     mock_client.sent.clear()
