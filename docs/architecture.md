@@ -291,6 +291,10 @@ gain little.
 - [`habluetooth`](https://github.com/Bluetooth-Devices/habluetooth) could keep passive Low Energy scanning running and schedule
   short Classic inquiries into it, so the radio budget is decided in one
   place.
+- Its scanner that talks to the kernel's Bluetooth management interface
+  directly starts Low Energy discovery only. The kernel's interleaved
+  discovery adds Classic inquiry on the same adapter, so that scanner is a
+  natural place for this.
 - Classic devices would then appear in Home Assistant's Bluetooth pages,
   and integrations would stop scanning for themselves.
 - Devices with both radios would need merging, as they can be found both
@@ -301,9 +305,21 @@ gain little.
 ### 4. Pairing and trust in Home Assistant's Bluetooth libraries
 
 `bleak`'s BlueZ backend has `pair()` for Low Energy devices, and BlueZ pairs
-both kinds the same way. `bleak` is Low Energy only by policy, though, so
-Classic pairing and trust may belong in `habluetooth` or [`bluetooth-adapters`](https://github.com/Bluetooth-Devices/bluetooth-adapters)
-instead.
+both kinds the same way. `bleak` is Low Energy only by policy, though.
+
+`habluetooth` now pairs Low Energy devices itself, through the kernel's
+management interface:
+
+- Its pair command already takes the address type, so it could pair a
+  Classic device too.
+- The rest is Low Energy only: it keeps Low Energy keys, not Classic link
+  keys.
+- BlueZ keeps Classic link keys itself, so a pairing made behind its back
+  may leave it unaware of the bond (unconfirmed).
+
+So Classic pairing and trust fit best in `habluetooth`, next to the Low
+Energy pairing, whether through the management interface or through BlueZ
+as `bluetooth-classic` does now.
 
 ### 5. The `bluetooth` integration as the `aio-rfcomm` owner
 
