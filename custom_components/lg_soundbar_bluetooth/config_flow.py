@@ -40,15 +40,6 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
     TextSelector,
 )
-from lg_soundbar_bluetooth import (
-    CannotConnect,
-    LGSoundbar,
-    is_lg_soundbar,
-    model_from_name,
-    normalize_address,
-    offered_function_names,
-    offered_sound_mode_names,
-)
 
 from .connection import features_from_state
 from .const import (
@@ -70,6 +61,15 @@ from .const import (
     MIN_SCAN_INTERVAL,
     TURN_ON_DEFAULT,
     TURN_ON_LAST,
+)
+from .vendor.lg_soundbar_bluetooth import (
+    CannotConnect,
+    LGSoundbar,
+    is_lg_soundbar,
+    model_from_name,
+    normalize_address,
+    offered_function_names,
+    offered_sound_mode_names,
 )
 
 _LOGGER = logging.getLogger(__name__)

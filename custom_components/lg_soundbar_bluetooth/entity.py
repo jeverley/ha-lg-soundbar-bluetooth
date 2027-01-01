@@ -10,15 +10,15 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity import Entity
-from lg_soundbar_bluetooth import (
+
+from . import LGSoundbarConfigEntry
+from .const import CONF_MODEL, DOMAIN
+from .vendor.lg_soundbar_bluetooth import (
     SPECIAL_EQ_NAMES,
     LGSoundbarError,
     SpecialEq,
     model_from_name,
 )
-
-from . import LGSoundbarConfigEntry
-from .const import CONF_MODEL, DOMAIN
 
 
 class LGSoundbarEntity(Entity):

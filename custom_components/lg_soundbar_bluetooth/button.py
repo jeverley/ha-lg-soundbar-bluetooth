@@ -11,7 +11,6 @@ from homeassistant.components.button import ButtonEntity, ButtonEntityDescriptio
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from lg_soundbar_bluetooth import LGSoundbar, LGSoundbarError, Speaker, UtilityCommand
 
 from . import LGSoundbarConfigEntry
 from .const import (
@@ -22,6 +21,12 @@ from .const import (
     FEATURE_WOOFER_STATE,
 )
 from .entity import LGSoundbarEntity, async_remove_unoffered
+from .vendor.lg_soundbar_bluetooth import (
+    LGSoundbar,
+    LGSoundbarError,
+    Speaker,
+    UtilityCommand,
+)
 
 PARALLEL_UPDATES = 0
 

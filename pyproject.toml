@@ -8,6 +8,8 @@ addopts = "-p no:respx"
 
 [tool.ruff]
 target-version = "py314"
+# The library copy in a test build stays as the library has it.
+extend-exclude = ["custom_components/lg_soundbar_bluetooth/vendor"]
 
 [tool.ruff.lint]
 select = ["B", "E", "F", "I", "SIM", "UP", "W"]

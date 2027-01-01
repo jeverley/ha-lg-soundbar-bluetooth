@@ -9,9 +9,9 @@ from typing import Any, cast
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
-from lg_soundbar_bluetooth import Feature, Feature2
 
 from . import LGSoundbarConfigEntry
+from .vendor.lg_soundbar_bluetooth import Feature, Feature2
 
 # The Bluetooth address identifies the device; diagnostics are often posted
 # publicly when reporting a model.

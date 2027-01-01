@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from lg_soundbar_bluetooth.testing import FakeSoundbar
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.const import CONF_FEATURES
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    FakeSoundbar,
+)
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
