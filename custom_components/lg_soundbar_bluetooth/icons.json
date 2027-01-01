@@ -14,6 +14,20 @@
         }
       }
     },
+    "button": {
+      "test_main": {
+        "default": "mdi:speaker-play"
+      },
+      "test_subwoofer": {
+        "default": "mdi:speaker-play"
+      },
+      "test_rear_left": {
+        "default": "mdi:speaker-play"
+      },
+      "test_rear_right": {
+        "default": "mdi:speaker-play"
+      }
+    },
     "media_player": {
       "soundbar": {
         "default": "mdi:soundbar"
@@ -52,11 +66,6 @@
       },
       "woofer_level": {
         "default": "mdi:smoke-detector"
-      }
-    },
-    "select": {
-      "speaker_test": {
-        "default": "mdi:speaker-wireless"
       }
     },
     "sensor": {
