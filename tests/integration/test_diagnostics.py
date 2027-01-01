@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 
-from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.diagnostics import (
     async_get_config_entry_diagnostics,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    ADDRESS,
+    FakeSoundbar,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.json import JSONEncoder

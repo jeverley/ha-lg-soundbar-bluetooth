@@ -8,8 +8,6 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from bluetooth_classic import BluetoothClassicError, ClassicDevice, PairingError
-from lg_soundbar_bluetooth import SPP_UUID
-from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -27,6 +25,13 @@ from custom_components.lg_soundbar_bluetooth.const import (
     TURN_ON_DEFAULT,
     TURN_ON_LAST,
 )
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth import (
+    SPP_UUID,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    ADDRESS,
+    FakeSoundbar,
+)
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
@@ -35,7 +40,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from .conftest import FEATURES
 
 FLOW = "custom_components.lg_soundbar_bluetooth.config_flow"
-HANDSHAKE_TIMEOUT = "lg_soundbar_bluetooth.client.HANDSHAKE_TIMEOUT"
+HANDSHAKE_TIMEOUT = "custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.client.HANDSHAKE_TIMEOUT"
 
 
 def g1(paired: bool) -> ClassicDevice:
@@ -440,7 +445,7 @@ async def test_unexpected_connect_error(
 ) -> None:
     result = await start(hass, [g1(paired=True)])
     with patch(
-        "lg_soundbar_bluetooth.LGSoundbar.connect",
+        "custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.LGSoundbar.connect",
         AsyncMock(side_effect=RuntimeError("boom")),
     ):
         result = await hass.config_entries.flow.async_configure(

@@ -5,11 +5,6 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import patch
 
-from lg_soundbar_bluetooth import (
-    Feature,
-    SoundbarState,
-)
-from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar, Frame
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -26,6 +21,15 @@ from custom_components.lg_soundbar_bluetooth.const import (
     CONF_TURN_ON_INPUT,
     DOMAIN,
     TURN_ON_DEFAULT,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth import (
+    Feature,
+    SoundbarState,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    ADDRESS,
+    FakeSoundbar,
+    Frame,
 )
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
@@ -398,7 +402,7 @@ async def test_setup_retries_without_stored_features(
     mock_client.silent = True
     entry.add_to_hass(hass)
     with patch(
-        "lg_soundbar_bluetooth.client.HANDSHAKE_TIMEOUT",
+        "custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.client.HANDSHAKE_TIMEOUT",
         0.05,
     ):
         await hass.config_entries.async_setup(entry.entry_id)

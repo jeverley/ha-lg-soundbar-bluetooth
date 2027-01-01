@@ -15,7 +15,11 @@ from homeassistant.components.media_player.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from lg_soundbar_bluetooth import (
+
+from . import LGSoundbarConfigEntry
+from .const import CONF_POWER_OFF, CONF_SOUND_MODES, CONF_SOURCES, DOMAIN
+from .entity import LGSoundbarEntity
+from .vendor.lg_soundbar_bluetooth import (
     SPECIAL_EQ_NAMES,
     current_function_name,
     function_for_name,
@@ -24,10 +28,6 @@ from lg_soundbar_bluetooth import (
     sound_mode_for_name,
     sound_mode_name,
 )
-
-from . import LGSoundbarConfigEntry
-from .const import CONF_POWER_OFF, CONF_SOUND_MODES, CONF_SOURCES, DOMAIN
-from .entity import LGSoundbarEntity
 
 PARALLEL_UPDATES = 0
 

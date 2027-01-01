@@ -24,21 +24,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util
-from lg_soundbar_bluetooth import (
-    LEVEL_COMMANDS,
-    SETTING_FEATURES,
-    SWITCH_COMMANDS,
-    Feature,
-    Function,
-    LGSoundbar,
-    LGSoundbarError,
-    SoundbarState,
-    UtilityCommand,
-    current_function_name,
-    function_for_name,
-    offered_function_names,
-    offered_sound_mode_names,
-)
 
 from .const import (
     CONF_AUTO_CONNECT,
@@ -68,6 +53,21 @@ from .const import (
     SWITCH_WAIT,
     TURN_ON_DEFAULT,
     TURN_ON_LAST,
+)
+from .vendor.lg_soundbar_bluetooth import (
+    LEVEL_COMMANDS,
+    SETTING_FEATURES,
+    SWITCH_COMMANDS,
+    Feature,
+    Function,
+    LGSoundbar,
+    LGSoundbarError,
+    SoundbarState,
+    UtilityCommand,
+    current_function_name,
+    function_for_name,
+    offered_function_names,
+    offered_sound_mode_names,
 )
 
 _LOGGER = logging.getLogger(__name__)

@@ -9,10 +9,10 @@ from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
-from lg_soundbar_bluetooth import CannotConnect, LGSoundbar
 
 from .connection import LGSoundbarConnection
 from .const import CONF_FEATURES, CONF_FLAGS, DOMAIN
+from .vendor.lg_soundbar_bluetooth import CannotConnect, LGSoundbar
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,

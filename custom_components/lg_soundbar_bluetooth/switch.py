@@ -9,11 +9,11 @@ from homeassistant.components.switch import SwitchEntity, SwitchEntityDescriptio
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from lg_soundbar_bluetooth import UtilityCommand
 
 from . import LGSoundbarConfigEntry
 from .const import CONF_FEATURES, FEATURE_NIGHT_MODE, FEATURE_SWITCHES
 from .entity import LGSoundbarEntity, async_remove_unoffered
+from .vendor.lg_soundbar_bluetooth import UtilityCommand
 
 PARALLEL_UPDATES = 0
 

@@ -14,7 +14,6 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from lg_soundbar_bluetooth import SoundbarState
 
 from . import LGSoundbarConfigEntry
 from .const import (
@@ -23,6 +22,7 @@ from .const import (
     FEATURE_WOOFER_STATE,
 )
 from .entity import LGSoundbarEntity, async_remove_unoffered
+from .vendor.lg_soundbar_bluetooth import SoundbarState
 
 PARALLEL_UPDATES = 0
 
