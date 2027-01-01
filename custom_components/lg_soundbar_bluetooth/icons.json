@@ -26,6 +26,9 @@
       },
       "test_rear_right": {
         "default": "mdi:speaker-play"
+      },
+      "test_rears": {
+        "default": "mdi:speaker-play"
       }
     },
     "media_player": {

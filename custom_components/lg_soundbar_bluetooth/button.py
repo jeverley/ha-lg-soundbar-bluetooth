@@ -61,6 +61,13 @@ REARS = (
         translation_key="test_rear_right",
         speaker=Speaker.REAR_RIGHT,
     ),
+    # Not in LG's app, which tests each rear on its own; the soundbar plays
+    # both rears alone as well, which checks that they are in balance.
+    SpeakerTestDescription(
+        key="test_rears",
+        translation_key="test_rears",
+        speaker=Speaker.REAR_LEFT | Speaker.REAR_RIGHT,
+    ),
 )
 ALL_KEYS = [MAIN.key, SUBWOOFER.key, *(description.key for description in REARS)]
 
