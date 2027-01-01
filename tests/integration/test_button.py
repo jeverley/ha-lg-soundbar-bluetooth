@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.lg_soundbar_bluetooth.const import CONF_FEATURES
 from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
     FakeSoundbar,
+    Frame,
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.const import ATTR_ENTITY_ID
@@ -60,7 +61,10 @@ async def press(hass: HomeAssistant, entity_id: str) -> None:
 
 
 def mutes(soundbar: FakeSoundbar) -> list[bytes]:
-    return [f.payload for f in soundbar.sent if (f.major, f.minor) == MUTE]
+    """Return the masks sent, leaving out queries for the muted speakers."""
+    return [
+        f.payload for f in soundbar.sent if (f.major, f.minor) == MUTE and f.payload
+    ]
 
 
 @pytest.mark.usefixtures("mock_client")
@@ -69,7 +73,8 @@ async def test_a_button_plays_only_its_speaker_then_unmutes(
 ) -> None:
     with patch("custom_components.lg_soundbar_bluetooth.button.TEST_SECONDS", 0.1):
         await setup(hass, offered)
-        # Nothing is sent as the connection opens.
+        # The test build asks for the muted speakers; nothing is muted.
+        assert Frame(0x0D, 0x44) in s65tr.sent
         assert mutes(s65tr) == []
         for entity_id, mask in (
             (MAIN, 0x1A),

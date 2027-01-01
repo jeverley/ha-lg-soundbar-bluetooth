@@ -416,7 +416,12 @@ class LGSoundbar:
             frames.append(Frame(Category.UTILITY, UtilityCommand.WOOFER_STATE))
         if self.state.asks_rear_state:
             frames.append(Frame(Category.UTILITY, UtilityCommand.REAR_STATE))
-        if self.state.supports_2(Feature2.SPEAKER_MUTE_SOUND_CHECK):
+        if (
+            self.state.supports_2(Feature2.SPEAKER_MUTE_SOUND_CHECK)
+            # Test build only: also asked whenever the speaker mute is offered,
+            # to see whether a soundbar without the flag answers.
+            or self.state.speaker_mute_supported
+        ):
             # The muted speakers, asked for with this flag, as by the app.
             frames.append(Frame(Category.UTILITY, UtilityCommand.SPEAKER_MUTE))
         if self.state.firmware_info_available is not False:
