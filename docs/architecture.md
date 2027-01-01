@@ -79,7 +79,7 @@ sequenceDiagram
         HA->>O: connect
         O->>B: open RFCOMM channel
         B-->>O: channel open (t = 0)
-        O->>S: which input? (about 0.1 ms)
+        O->>S: opening messages, which input? (about 0.1 ms)
         S-->>O: Optical/HDMI ARC
         S->>S: moves to Bluetooth (0.12 to 0.7 s)
         O-->>HA: input known, switch back
