@@ -166,7 +166,7 @@ class SpeakerTest:
 class SpeakerTestButton(LGSoundbarEntity, ButtonEntity):
     """Plays only one speaker for a few seconds, with whatever is playing."""
 
-    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     entity_description: SpeakerTestDescription
 
     def __init__(
