@@ -90,6 +90,9 @@
       },
       "test_rear_right": {
         "name": "Test rear right speaker"
+      },
+      "test_rears": {
+        "name": "Test rear speakers"
       }
     },
     "number": {

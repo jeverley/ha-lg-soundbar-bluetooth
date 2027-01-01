@@ -21,6 +21,7 @@ MAIN = "button.lg_g1_xx_test_main_speaker"
 SUBWOOFER = "button.lg_g1_xx_test_subwoofer"
 REAR_LEFT = "button.lg_g1_xx_test_rear_left_speaker"
 REAR_RIGHT = "button.lg_g1_xx_test_rear_right_speaker"
+REARS = "button.lg_g1_xx_test_rear_speakers"
 MUTE = (0x0D, 0x44)
 
 
@@ -73,6 +74,7 @@ async def test_a_button_plays_only_its_speaker_then_unmutes(
             (SUBWOOFER, 0x19),
             (REAR_LEFT, 0x13),
             (REAR_RIGHT, 0x0B),
+            (REARS, 0x03),
         ):
             s65tr.sent.clear()
             await press(hass, entity_id)
@@ -157,6 +159,7 @@ async def test_buttons_follow_the_speakers(
     )
     assert hass.states.get(MAIN) is not None
     assert entity_registry.async_get(REAR_RIGHT) is None
+    assert entity_registry.async_get(REARS) is None
     entry = entity_registry.async_get(MAIN)
     assert entry is not None
     assert entry.entity_category == er.EntityCategory.DIAGNOSTIC
