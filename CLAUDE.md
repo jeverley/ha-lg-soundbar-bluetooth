@@ -61,8 +61,9 @@ connection behaviour.
 - Connecting moves it to Bluetooth if it is on another input, 0.2 to 0.7 s
   after the connection opens. It only says which input it was on if asked
   before then; asked late (Home Assistant busy), it moves first and reports
-  Bluetooth twice. So the current input is asked for alone, from the
-  connector's worker thread, the moment the connection opens.
+  Bluetooth twice. So the current input is asked for from the connector's
+  worker thread the moment the connection opens, in one write after the LG
+  app's opening messages (an LG S65TR only answers it after them).
 - Following the LG app's start-up order, its feature flags arrive 0.3 to
   0.6 s after opening, often after the move; the flags of the last
   connection are kept to choose how to switch back (`df` or the input's
@@ -88,8 +89,8 @@ after a drop. Turning off switches back first, as the soundbar remembers
 the input it is switched off on. The last input it was seen on (reported
 when connecting, or changed while connected; never the Bluetooth a wake or
 connection causes) is stored, to return to when Home Assistant turns it
-on. Apart from asking for the input first, the start-up follows the LG
-app's order, waits and feature-flag gating.
+on. The start-up follows the LG app's order, waits and feature-flag
+gating.
 
 ## Behaviour and naming
 
