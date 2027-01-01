@@ -250,8 +250,7 @@ by the maintainer, and behaviour is confirmed on a real LG G1 before
 release.
 
 ```sh
-pip install pytest-homeassistant-custom-component pytest-asyncio \
-  bluetooth-classic lg-soundbar-bluetooth
+pip install "pytest-homeassistant[bluetooth]" bluetooth-classic lg-soundbar-bluetooth
 pytest tests
 ```
 

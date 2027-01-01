@@ -10,7 +10,7 @@ from bluetooth_classic import BluetoothClassicError, ClassicDevice
 from lg_soundbar_bluetooth import LGSoundbar
 from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.const import (
     CONF_AUTO_CONNECT,

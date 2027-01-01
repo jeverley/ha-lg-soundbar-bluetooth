@@ -118,7 +118,7 @@ app's order, waits and feature-flag gating.
   builds minimal; no fallbacks or options a test doesn't need.
 - Before committing: `ruff check .`, `ruff format --check .`,
   `mypy -p custom_components.lg_soundbar_bluetooth` (strict), and
-  `pytest tests` (needs `pytest-homeassistant-custom-component`). Timing
+  `pytest tests` (needs `pytest-homeassistant[bluetooth]`, on Python 3.14). Timing
   tests can be flaky: run the suite a few times after connection changes.
 - When reporting results, keep "tests pass" distinct from "confirmed on the
   soundbar".
