@@ -157,4 +157,7 @@ async def test_buttons_follow_the_speakers(
     )
     assert hass.states.get(MAIN) is not None
     assert entity_registry.async_get(REAR_RIGHT) is None
+    entry = entity_registry.async_get(MAIN)
+    assert entry is not None
+    assert entry.entity_category == er.EntityCategory.DIAGNOSTIC
     await hass.config_entries.async_unload(offered.entry_id)

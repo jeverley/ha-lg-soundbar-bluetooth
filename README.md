@@ -75,7 +75,7 @@ LG's app does. The last column shows what an LG G1 has.
 | Bass, Treble | Number (dB) | Configuration | The soundbar has tone control | | ✓ |
 | Middle | Number (dB) | Configuration | The soundbar reports three tone bands | Hidden on models with "Q" in their name, as in LG's app | |
 | Sleep timer | Number (min) | | The soundbar's feature list offers it | Minutes left; 0 turns it off | |
-| Test main speaker, Test subwoofer, Test rear left speaker, Test rear right speaker | Button | Configuration | The soundbar offers LG's speaker by speaker sound check (smart diagnosis, with the subwoofer or rear speaker state flag) | Plays only that speaker for 5 seconds, with whatever is playing, then unmutes all, as LG's app's sound check does. Subwoofer and rear buttons only with those speakers | |
+| Test main speaker, Test subwoofer, Test rear left speaker, Test rear right speaker | Button | Diagnostic | The soundbar offers LG's speaker by speaker sound check (smart diagnosis, with the subwoofer or rear speaker state flag) | Plays only that speaker for 5 seconds, with whatever is playing, then unmutes all, as LG's app's sound check does. Subwoofer and rear buttons only with those speakers | |
 | Subwoofer | Binary sensor (connectivity) | Diagnostic | The soundbar reports it | | ✓ |
 | Rear speakers | Binary sensor (connectivity) | Diagnostic | The soundbar reports it | | |
 | Audio format | Sensor | | The soundbar reports it | Such as Dolby Atmos | |
