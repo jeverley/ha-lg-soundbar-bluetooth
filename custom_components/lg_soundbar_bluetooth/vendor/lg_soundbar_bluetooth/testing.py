@@ -151,6 +151,8 @@ class FakeSoundbar:
         # Special sound mode: 0 off, 1 Dolby Atmos, 2 DTS:X, 3 synced with TV.
         self.special_eq: int | None = None
         self.rear_connected: int | None = None
+        # Whether starting the sound check (0d/24) does anything.
+        self.sound_check = True
         # The speakers muted with the speaker mute command (0d/44).
         self.muted_speakers = 0
         # Firmware chips (MAIN and MICOM) and versions, as the LG app showed.
@@ -271,6 +273,18 @@ class FakeSoundbar:
             return [Frame(0x0D, 0x2C, bytes([self.special_eq]))]
         if key == (0x0D, 0x25) and self.woofer_connected is not None:
             return [Frame(0x0D, 0x25, bytes([self.woofer_connected]))]
+        if key == (0x0D, 0x24) and payload == b"\x00\x00":
+            # Starts the sound check as an S65TR does: it moves to Bluetooth
+            # and sets the volume to 10. Its reply is unconfirmed.
+            if not self.sound_check:
+                return []
+            self.function = 0x07
+            self.volume = 10
+            return [
+                Frame(0x0D, 0x24, b"\x00\x00"),
+                Frame(0x00, 0x0B, b"\x07"),
+                Frame(0x07, 0x02, bytes([40, 10])),
+            ]
         if key == (0x0D, 0x44):
             # Echoes the speakers it muted, as an S65TR does. Asked with no
             # payload, it reports them (unconfirmed on a real soundbar).

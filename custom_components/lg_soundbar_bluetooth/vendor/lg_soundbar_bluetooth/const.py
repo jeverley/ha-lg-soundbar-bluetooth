@@ -191,6 +191,7 @@ class UtilityCommand(IntEnum):
     NEURAL_X = 0x2A
     DIALOG_CONTROL = 0x2B
     SPECIAL_EQ = 0x2C
+    SMART_DIAGNOSIS = 0x24
     REAR_STATE = 0x43
     SPEAKER_MUTE = 0x44
 

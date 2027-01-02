@@ -503,6 +503,18 @@ class LGSoundbar:
             raise ValueError(f"{command!r} is not an on/off setting")
         await self._send(Frame(Category.UTILITY, command, bytes((int(enabled),))))
 
+    async def start_sound_check(self) -> None:
+        """Start the soundbar's sound check, as the LG app does.
+
+        The soundbar moves to Bluetooth and sets its volume to 10; the sound
+        is then played to it over Bluetooth audio. It is left by selecting
+        another input.
+        """
+        # Run, initialise sound check.
+        await self._send(
+            Frame(Category.UTILITY, UtilityCommand.SMART_DIAGNOSIS, b"\x00\x00")
+        )
+
     async def mute_speakers(self, speakers: Speaker) -> None:
         """Mute the given speakers; Speaker(0) unmutes them all.
 

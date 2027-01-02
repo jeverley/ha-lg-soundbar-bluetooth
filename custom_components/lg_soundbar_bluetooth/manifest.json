@@ -26,5 +26,5 @@
   "requirements": [
     "bluetooth-classic==0.9.1"
   ],
-  "version": "1.0.5b4"
+  "version": "1.0.5b5"
 }

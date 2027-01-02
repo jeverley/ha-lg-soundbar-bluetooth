@@ -12,7 +12,6 @@ from dbus_fast import Message, MessageType, Variant
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.lg_soundbar_bluetooth.audio import async_audio_available
 from custom_components.lg_soundbar_bluetooth.const import (
     CONF_FEATURES,
     CONF_LAST_INPUT,
@@ -45,16 +44,16 @@ BUTTONS = "custom_components.lg_soundbar_bluetooth.button"
 AUDIO = "custom_components.lg_soundbar_bluetooth.audio"
 NAME = ADDRESS.upper().replace(":", "_")
 DEVICE = f"/org/bluez/hci0/dev_{NAME}"
+SOURCE = "0000110a-0000-1000-8000-00805f9b34fb"
 OUTPUT = f"bluez_sink.{NAME}.a2dp_sink"
 
 
 class FakeBlueZ:
     """A system bus with BlueZ on it, which knows the soundbar."""
 
-    def __init__(self, soundbar: FakeSoundbar) -> None:
-        self.soundbar = soundbar
-        # Whether connecting audio moves the soundbar to Bluetooth.
-        self.moves = True
+    def __init__(self) -> None:
+        # Whether an audio service can play to Bluetooth.
+        self.source = True
         self.audio = False
         self.refuse: str | None = None
         self.calls: list[str] = []
@@ -78,8 +77,6 @@ class FakeBlueZ:
                 message_type=MessageType.ERROR, error_name=self.refuse, body=["no"]
             )
         self.audio = message.member == "ConnectProfile"
-        if self.audio and self.moves:
-            move(self.soundbar, BLUETOOTH)
         return self._reply()
 
     def _reply(self, *body: Any) -> SimpleNamespace:
@@ -89,7 +86,11 @@ class FakeBlueZ:
 
     def _objects(self) -> dict[str, Any]:
         objects: dict[str, Any] = {
-            "/org/bluez/hci0": {"org.bluez.Adapter1": {}},
+            "/org/bluez/hci0": {
+                "org.bluez.Adapter1": {
+                    "UUIDs": Variant("as", [SOURCE] if self.source else [])
+                }
+            },
             DEVICE: {"org.bluez.Device1": {"Address": Variant("s", ADDRESS)}},
         }
         if self.audio:
@@ -133,8 +134,8 @@ def move(soundbar: FakeSoundbar, function: int) -> None:
 
 
 @pytest.fixture(autouse=True)
-def bluez(soundbar: FakeSoundbar) -> Generator[FakeBlueZ]:
-    fake = FakeBlueZ(soundbar)
+def bluez() -> Generator[FakeBlueZ]:
+    fake = FakeBlueZ()
     with patch(f"{AUDIO}.MessageBus", return_value=fake):
         yield fake
 
@@ -142,10 +143,11 @@ def bluez(soundbar: FakeSoundbar) -> Generator[FakeBlueZ]:
 @pytest.fixture(autouse=True)
 def ffmpeg(tmp_path: Path) -> Generator[FakeFfmpeg]:
     fake = FakeFfmpeg(tmp_path)
+    (tmp_path / "pulse.sock").touch()
     with (
         patch(f"{AUDIO}.get_ffmpeg_manager", return_value=fake),
         patch(f"{AUDIO}.OUTPUT_TIMEOUT", 0.5),
-        patch(f"{BUTTONS}.async_audio_available", return_value=True),
+        patch(f"{AUDIO}.PULSE_SOCKET", str(tmp_path / "pulse.sock")),
         patch(f"{AUDIO}.OUTPUT_INTERVAL", 0.01),
         patch(f"{AUDIO}.PLAY_TIMEOUT", 1.0),
         patch(f"{BUTTONS}.MOVE_WAIT", 0.3),
@@ -241,7 +243,7 @@ async def test_a_button_plays_its_sound_on_its_speaker(
     await press(hass, entity_id)
     assert mutes(s65tr) == [bytes([mask]), b"\x00"]
     played = ffmpeg.played
-    assert played[0] == "unix:/run/audio/pulse.sock"
+    assert played[0].endswith("/pulse.sock")
     assert played[played.index("-i") + 1].startswith(sound)
     # The output goes in -device; ffmpeg takes the last argument as a name.
     assert played[played.index("-device") + 1] == OUTPUT
@@ -265,13 +267,15 @@ async def test_sounds_play_at_the_test_volume(
     s65tr.sent.clear()
     await press(hass, MAIN)
     assert s65tr.volume == 10
+    # Set by the sound check, before the mute that precedes the sound.
     kinds = [(f.major, f.minor) for f in s65tr.sent if f.payload]
-    # Before the sound, and so before the mute that precedes it.
-    assert kinds.index((BLUETOOTH, 0x02)) < kinds.index(MUTE)
+    assert kinds.index((0x0D, 0x24)) < kinds.index(MUTE)
     await press(hass, SUBWOOFER)
     await wait_for(lambda: s65tr.function == EARC)
     assert s65tr.volume == 15
-    assert volumes(s65tr) == [10, 15]
+    assert volumes(s65tr) == [15]
+    # Once for the two tests.
+    assert [(f.major, f.minor) for f in s65tr.sent].count((0x0D, 0x24)) == 1
 
 
 async def test_a_volume_chosen_after_a_test_is_kept(
@@ -289,6 +293,7 @@ async def test_nothing_plays_if_the_test_volume_does_not_take(
     ready: MockConfigEntry,
     ffmpeg: FakeFfmpeg,
 ) -> None:
+    s65tr.sound_check = False
     with (
         patch.object(ready.runtime_data.client, "set_volume"),
         pytest.raises(HomeAssistantError, match="did not take the test volume"),
@@ -319,18 +324,45 @@ async def test_a_follow_up_uses_the_same_audio_connection(
     await wait_for(lambda: s65tr.function == EARC)
 
 
-async def test_bluetooth_is_chosen_if_audio_does_not_move_it(
+async def test_a_press_during_a_sound_plays_instead_of_it(
     hass: HomeAssistant,
     s65tr: FakeSoundbar,
     ready: MockConfigEntry,
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
 ) -> None:
-    bluez.moves = False
+    ffmpeg.behave(play="exec sleep 60")
+    with patch(f"{AUDIO}.PLAY_TIMEOUT", 30):
+        first = hass.async_create_task(press(hass, MAIN))
+        await wait_for(lambda: bool(ffmpeg.played))
+        ffmpeg.behave()
+        # Pressed together, only the last of these plays.
+        skipped = hass.async_create_task(press(hass, REAR_LEFT))
+        last = hass.async_create_task(press(hass, SUBWOOFER))
+        for pressing in (first, skipped, last):
+            await pressing
+    assert mutes(s65tr) == [b"\x1a", b"\x00", b"\x19", b"\x00"]
+    assert any("sine=frequency=60" in arg for arg in ffmpeg.played)
+    # On Bluetooth throughout, then back.
+    assert bluez.calls == ["ConnectProfile"]
+    await wait_for(lambda: s65tr.function == EARC)
+    assert s65tr.volume == 15
+
+
+async def test_bluetooth_and_volume_are_set_if_the_sound_check_does_not(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    s65tr.sound_check = False
     await press(hass, MAIN)
     assert s65tr.function == BLUETOOTH
+    assert s65tr.volume == 10
     assert ffmpeg.played
     await wait_for(lambda: s65tr.function == EARC)
+    assert s65tr.volume == 15
 
 
 async def test_a_soundbar_already_playing_bluetooth_is_left_on_it(
@@ -441,7 +473,7 @@ async def test_without_the_audio_service_what_is_playing_is_the_sound(
     ffmpeg: FakeFfmpeg,
 ) -> None:
     with (
-        patch(f"{BUTTONS}.async_audio_available", return_value=False),
+        patch(f"{BUTTONS}.async_audio_missing", return_value="no audio"),
         patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.3),
     ):
         for button, mask in ((MAIN, 0x1A), (SUBWOOFER, 0x19)):
@@ -462,7 +494,7 @@ async def test_unloading_unmutes_without_the_audio_service(
     hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
 ) -> None:
     with (
-        patch(f"{BUTTONS}.async_audio_available", return_value=False),
+        patch(f"{BUTTONS}.async_audio_missing", return_value="no audio"),
         patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 60),
     ):
         with pytest.raises(ServiceValidationError):
@@ -471,15 +503,40 @@ async def test_unloading_unmutes_without_the_audio_service(
     assert s65tr.muted_speakers == 0
 
 
-@pytest.mark.parametrize("present", [True, False])
-async def test_the_audio_service_is_found_by_its_socket(
-    hass: HomeAssistant, tmp_path: Path, present: bool
+@pytest.mark.parametrize("missing", ["service", "source", "ffmpeg", "server", "pulse"])
+async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+    tmp_path: Path,
+    missing: str,
 ) -> None:
-    socket = tmp_path / "pulse.sock"
-    if present:
-        socket.touch()
-    with patch(f"{AUDIO}.PULSE_SOCKET", str(socket)):
-        assert await async_audio_available(hass) is present
+    if missing == "service":
+        (tmp_path / "pulse.sock").unlink()
+    elif missing == "source":
+        bluez.source = False
+    elif missing == "ffmpeg":
+        Path(ffmpeg.binary).unlink()
+    else:
+        # As ffmpeg says it, ending without an error.
+        said = (
+            "Auto-detected sinks for pulse:\nCannot list sinks: Generic error"
+            if missing == "server"
+            else ""
+        )
+        Path(ffmpeg.binary).write_text(f"#!/bin/sh\necho '{said}'\n")
+    with (
+        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.2),
+        pytest.raises(ServiceValidationError, match="Bluetooth audio unavailable"),
+    ):
+        await press(hass, MAIN)
+    await wait_for(lambda: mutes(s65tr) == [b"\x1a", b"\x00"])
+    assert s65tr.function == EARC
+    assert s65tr.volume == 15
+    assert bluez.calls == []
+    assert not bluez.open
 
 
 async def test_bluez_refusing_audio_plays_nothing(
@@ -495,6 +552,8 @@ async def test_bluez_refusing_audio_plays_nothing(
     assert ffmpeg.played == []
     assert mutes(s65tr) == []
     assert not bluez.open
+    assert s65tr.function == EARC
+    assert s65tr.volume == 15
 
 
 @pytest.mark.parametrize(
