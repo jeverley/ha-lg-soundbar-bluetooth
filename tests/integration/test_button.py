@@ -581,8 +581,46 @@ async def test_a_dropped_connection_ends_a_test(
     assert last_input(ready) == "Optical/HDMI ARC"
 
 
+async def test_without_the_audio_service_what_is_playing_is_the_sound(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    with (
+        patch(f"{BUTTONS}.async_audio_missing", return_value="no audio"),
+        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.3),
+    ):
+        for button, mask in ((MAIN, 0x1A), (SUBWOOFER, 0x19)):
+            with pytest.raises(
+                ServiceValidationError, match="Bluetooth audio unavailable"
+            ):
+                await press(hass, button)
+            await wait_for(lambda m=mask: s65tr.muted_speakers == m)
+        await wait_for(lambda: s65tr.muted_speakers == 0)
+    # The second test took over from the first, with no unmute between.
+    assert mutes(s65tr) == [b"\x1a", b"\x19", b"\x00"]
+    assert s65tr.function == EARC
+    assert bluez.calls == []
+    assert ffmpeg.played == []
+
+
+async def test_unloading_unmutes_without_the_audio_service(
+    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
+) -> None:
+    with (
+        patch(f"{BUTTONS}.async_audio_missing", return_value="no audio"),
+        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 60),
+    ):
+        with pytest.raises(ServiceValidationError):
+            await press(hass, REAR_LEFT)
+        await hass.config_entries.async_unload(ready.entry_id)
+    assert s65tr.muted_speakers == 0
+
+
 @pytest.mark.parametrize("missing", ["service", "source", "ffmpeg", "server", "pulse"])
-async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
+async def test_a_system_without_bluetooth_audio_leaves_the_input_and_volume(
     hass: HomeAssistant,
     s65tr: FakeSoundbar,
     ready: MockConfigEntry,
@@ -606,8 +644,12 @@ async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
             else ""
         )
         Path(ffmpeg.binary).write_text(f"#!/bin/sh\necho '{said}'\n")
-    with pytest.raises(ServiceValidationError, match="Bluetooth audio unavailable"):
+    with (
+        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.2),
+        pytest.raises(ServiceValidationError, match="testing with current audio"),
+    ):
         await press(hass, MAIN)
+    await wait_for(lambda: mutes(s65tr) == [b"\x1a", b"\x00"])
     reason = {
         "service": "there is no audio service",
         "source": "does not list this system as an audio source",
@@ -616,7 +658,8 @@ async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
         record.levelname == "WARNING" and reason in record.getMessage()
         for record in caplog.records
     )
-    assert s65tr.sent == []
+    # Nothing but the mute and unmute.
+    assert all((f.major, f.minor) == MUTE for f in s65tr.sent)
     assert s65tr.function == EARC
     assert s65tr.volume == 15
     assert bluez.calls == []

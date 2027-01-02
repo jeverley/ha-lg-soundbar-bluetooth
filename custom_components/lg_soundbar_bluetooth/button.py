@@ -1,8 +1,9 @@
 """Speaker test for LG Soundbars via Bluetooth.
 
 Plays a sound from Home Assistant on one speaker at a time, over Bluetooth
-audio, as the LG app's sound check does from a phone. That needs the
-Supervisor's audio service.
+audio, as the LG app's sound check does from a phone. Without the
+Supervisor's audio service, plays only that speaker for a few seconds, with
+whatever the soundbar is playing.
 """
 
 from __future__ import annotations
@@ -63,6 +64,8 @@ LOW_TONE = (
 # How long the soundbar stays on Bluetooth after a test, for testing another
 # speaker, before it goes back to the input it was on.
 FOLLOW_UP_SECONDS = 5.0
+# How long one speaker plays alone without a sound of our own.
+CURRENT_SOUND_SECONDS = 5.0
 # How long the soundbar has to say what its sound check needs.
 INFO_WAIT = 3.0
 # How long it has to be ready for the sound, and how often it is asked, as in
@@ -147,10 +150,12 @@ async def async_setup_entry(
 class _Session:
     """Tests in a row, which share one audio connection."""
 
-    audio: BluetoothAudio
+    # None without the audio service: what is playing is the sound, and the
+    # rest is unused.
+    audio: BluetoothAudio | None
     # The volume and mute to put back, as they were before the first test.
-    volume: int
-    muted: bool
+    volume: int = 0
+    muted: bool = False
     # What the sound check needs, by SoundCheckItem.
     needs: dict[int, int] = field(default_factory=dict)
     # Whether the sound check was started.
@@ -160,10 +165,6 @@ class _Session:
     # Set when the soundbar leaves Bluetooth or the connection drops, or when
     # something else needs the soundbar.
     over: asyncio.Event = field(default_factory=asyncio.Event)
-
-
-class NoBluetoothAudio(AudioError):
-    """This system cannot play Bluetooth audio."""
 
 
 class SpeakerTest:
@@ -193,24 +194,32 @@ class SpeakerTest:
         # soundbar that ignores the unmute is not asked again and again.
         self._unmuted = False
 
-    async def async_play(self, speaker: Speaker, sound: str) -> None:
-        """Play a sound on this speaker only, instead of one still playing."""
+    async def async_play(self, speaker: Speaker, sound: str) -> bool:
+        """Play a sound on this speaker only, instead of one still playing.
+
+        Returns False without the audio service: the speaker then plays what
+        the soundbar is playing, and the others are unmuted shortly after.
+        """
         self._replaced.set()
         self._replaced = replaced = asyncio.Event()
         async with self._lock:
             if replaced.is_set():
-                return
+                return True
             self._cancel_ending()
             if self._session is not None and self._session.over.is_set():
                 await self._async_end()
             finished = False
             try:
                 session = self._session or await self._async_begin()
-                if not replaced.is_set():
+                if session.audio is None:
+                    await self._client.mute_speakers(EVERY_SPEAKER & ~speaker)
+                elif not replaced.is_set():
                     # The volume may have changed since the last sound, or by
                     # connecting audio.
                     await self._async_get_ready(session)
-                    await self._async_play_on(session, speaker, sound, replaced)
+                    await self._async_play_on(
+                        session, session.audio, speaker, sound, replaced
+                    )
                 finished = not session.over.is_set()
             finally:
                 if finished:
@@ -220,23 +229,28 @@ class SpeakerTest:
                     )
                 else:
                     await self._async_end()
+            return session.audio is not None
 
     async def _async_begin(self) -> _Session:
-        """Start the sound check and connect audio, if this system has it."""
+        """Start the sound check and connect audio, if this system can play it."""
         if missing := await async_audio_missing(self._hass):
-            raise NoBluetoothAudio(missing)
+            _LOGGER.warning(
+                "Bluetooth audio unavailable, testing with current audio: %s", missing
+            )
+            self._session = session = _Session(None)
+            self._connection.borrow_input(self.async_stop)
+            return session
         state = self._client.state
         if state.volume is None or state.muted is None:
             raise AudioError("The soundbar has not reported its volume")
-        session = _Session(
-            BluetoothAudio(self._hass, self._client.address), state.volume, state.muted
-        )
+        audio = BluetoothAudio(self._hass, self._client.address)
+        session = _Session(audio, state.volume, state.muted)
         self._session = session
         self._connection.borrow_input(self.async_stop)
         session.needs = await self._async_ask_needs(session)
         await self._async_get_ready(session)
-        await session.audio.open()
-        await session.audio.find_output()
+        await audio.open()
+        await audio.find_output()
         return session
 
     async def _async_ask_needs(self, session: _Session) -> dict[int, int]:
@@ -325,6 +339,7 @@ class SpeakerTest:
     async def _async_play_on(
         self,
         session: _Session,
+        audio: BluetoothAudio,
         speaker: Speaker,
         sound: str,
         replaced: asyncio.Event,
@@ -332,7 +347,7 @@ class SpeakerTest:
         """Play the sound with the other speakers muted, until it is over."""
         try:
             await self._client.mute_speakers(EVERY_SPEAKER & ~speaker)
-            playing = asyncio.create_task(session.audio.play(sound))
+            playing = asyncio.create_task(audio.play(sound))
             stops = [
                 asyncio.create_task(event.wait()) for event in (session.over, replaced)
             ]
@@ -352,16 +367,22 @@ class SpeakerTest:
 
     async def _async_end_later(self, session: _Session) -> None:
         with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(FOLLOW_UP_SECONDS):
+            async with asyncio.timeout(
+                CURRENT_SOUND_SECONDS if session.audio is None else FOLLOW_UP_SECONDS
+            ):
                 await session.over.wait()
         async with self._lock:
             self._ending = None
             await self._async_end()
 
     async def _async_end(self) -> None:
-        """Disconnect audio, and put the input and then the volume back."""
+        """Put the input and then the volume back, or without audio unmute."""
         session, self._session = self._session, None
         if session is None:
+            return
+        if session.audio is None:
+            await self._async_unmute()
+            await self._connection.async_return_input(switch=False)
             return
         on_bluetooth = self._on_bluetooth
         try:
@@ -448,12 +469,7 @@ class SpeakerTestButton(LGSoundbarEntity, ButtonEntity):
         """Play the sound on this speaker only."""
         description = self.entity_description
         try:
-            await self._test.async_play(description.speaker, description.sound)
-        except NoBluetoothAudio as err:
-            _LOGGER.warning("Bluetooth audio unavailable for speaker test: %s", err)
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="no_bluetooth_audio"
-            ) from err
+            played = await self._test.async_play(description.speaker, description.sound)
         except AudioError as err:
             _LOGGER.debug("Speaker test failed: %s", err)
             raise HomeAssistantError(
@@ -467,3 +483,8 @@ class SpeakerTestButton(LGSoundbarEntity, ButtonEntity):
                 translation_key="command_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        if not played:
+            # Shown while the speaker plays alone.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_bluetooth_audio"
+            )
