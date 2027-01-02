@@ -12,6 +12,7 @@ from dbus_fast import Message, MessageType, Variant
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.lg_soundbar_bluetooth.audio import async_audio_available
 from custom_components.lg_soundbar_bluetooth.const import (
     CONF_FEATURES,
     CONF_LAST_INPUT,
@@ -25,7 +26,7 @@ from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRE
 from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import FEATURES
@@ -144,6 +145,7 @@ def ffmpeg(tmp_path: Path) -> Generator[FakeFfmpeg]:
     with (
         patch(f"{AUDIO}.get_ffmpeg_manager", return_value=fake),
         patch(f"{AUDIO}.OUTPUT_TIMEOUT", 0.5),
+        patch(f"{BUTTONS}.async_audio_available", return_value=True),
         patch(f"{AUDIO}.OUTPUT_INTERVAL", 0.01),
         patch(f"{AUDIO}.PLAY_TIMEOUT", 1.0),
         patch(f"{BUTTONS}.MOVE_WAIT", 0.3),
@@ -383,6 +385,53 @@ async def test_a_dropped_connection_ends_a_test(
         await wait_for(lambda: not bluez.open)
     assert bluez.calls == ["ConnectProfile", "DisconnectProfile"]
     assert last_input(ready) == "Optical/HDMI ARC"
+
+
+async def test_without_the_audio_service_what_is_playing_is_the_sound(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    with (
+        patch(f"{BUTTONS}.async_audio_available", return_value=False),
+        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.3),
+    ):
+        for button, mask in ((MAIN, 0x1A), (SUBWOOFER, 0x19)):
+            with pytest.raises(ServiceValidationError, match="No test sound here"):
+                await press(hass, button)
+            await wait_for(lambda m=mask: s65tr.muted_speakers == m)
+        await wait_for(lambda: s65tr.muted_speakers == 0)
+    # The second test took over from the first, with no unmute between.
+    assert mutes(s65tr) == [b"\x1a", b"\x19", b"\x00"]
+    assert s65tr.function == EARC
+    assert bluez.calls == []
+    assert ffmpeg.played == []
+
+
+async def test_unloading_unmutes_without_the_audio_service(
+    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
+) -> None:
+    with (
+        patch(f"{BUTTONS}.async_audio_available", return_value=False),
+        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 60),
+    ):
+        with pytest.raises(ServiceValidationError):
+            await press(hass, REAR_LEFT)
+        await hass.config_entries.async_unload(ready.entry_id)
+    assert s65tr.muted_speakers == 0
+
+
+@pytest.mark.parametrize("present", [True, False])
+async def test_the_audio_service_is_found_by_its_socket(
+    hass: HomeAssistant, tmp_path: Path, present: bool
+) -> None:
+    socket = tmp_path / "pulse.sock"
+    if present:
+        socket.touch()
+    with patch(f"{AUDIO}.PULSE_SOCKET", str(socket)):
+        assert await async_audio_available(hass) is present
 
 
 async def test_bluez_refusing_audio_plays_nothing(

@@ -1,7 +1,9 @@
 """Speaker test for LG Soundbars via Bluetooth.
 
 Plays a sound from Home Assistant on one speaker at a time, over Bluetooth
-audio, as the LG app's sound check does from a phone.
+audio, as the LG app's sound check does from a phone. Without the
+Supervisor's audio service, plays only that speaker for a few seconds, with
+whatever the soundbar is playing.
 """
 
 from __future__ import annotations
@@ -15,11 +17,11 @@ from typing import override
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import LGSoundbarConfigEntry
-from .audio import AudioError, BluetoothAudio
+from .audio import AudioError, BluetoothAudio, async_audio_available
 from .connection import LGSoundbarConnection
 from .const import (
     CONF_FEATURES,
@@ -55,6 +57,8 @@ LOW_TONE = "sine=frequency=60:sample_rate=48000:duration=3.9,volume=9dB,apad=pad
 # How long the soundbar stays on Bluetooth after a test, for testing another
 # speaker, before it goes back to the input it was on.
 FOLLOW_UP_SECONDS = 5.0
+# How long one speaker plays alone without a sound of our own.
+CURRENT_SOUND_SECONDS = 5.0
 # How long connecting audio has to move the soundbar to Bluetooth, and then
 # choosing Bluetooth has to, in seconds.
 MOVE_WAIT = 3.0
@@ -134,7 +138,8 @@ async def async_setup_entry(
 class _Session:
     """Tests in a row, which share one audio connection."""
 
-    audio: BluetoothAudio
+    # None without the audio service: what is playing is the sound.
+    audio: BluetoothAudio | None
     # Whether the soundbar has reached Bluetooth since the session began.
     on_bluetooth: bool = False
     # Set when the soundbar leaves Bluetooth or the connection drops, or when
@@ -166,16 +171,24 @@ class SpeakerTest:
         # soundbar that ignores the unmute is not asked again and again.
         self._unmuted = False
 
-    async def async_play(self, speaker: Speaker, sound: str) -> None:
-        """Play a sound on this speaker only."""
+    async def async_play(self, speaker: Speaker, sound: str) -> bool:
+        """Play a sound on this speaker only.
+
+        Returns False without the audio service: the speaker then plays what
+        the soundbar is playing, and the others are unmuted shortly after.
+        """
+        available = await async_audio_available(self._hass)
         async with self._lock:
             self._cancel_ending()
             if self._session is not None and self._session.over.is_set():
                 await self._async_end()
             finished = False
             try:
-                session = self._session or await self._async_begin()
-                await self._async_play_on(session, speaker, sound)
+                session = self._session or await self._async_begin(available)
+                if session.audio is None:
+                    await self._client.mute_speakers(EVERY_SPEAKER & ~speaker)
+                else:
+                    await self._async_play_on(session, session.audio, speaker, sound)
                 finished = not session.over.is_set()
             finally:
                 if finished:
@@ -185,19 +198,23 @@ class SpeakerTest:
                     )
                 else:
                     await self._async_end()
+            return session.audio is not None
 
-    async def _async_begin(self) -> _Session:
-        """Connect audio and have the soundbar on Bluetooth."""
-        session = _Session(BluetoothAudio(self._hass, self._client.address))
+    async def _async_begin(self, available: bool) -> _Session:
+        """Connect audio, if available, and have the soundbar on Bluetooth."""
+        audio = BluetoothAudio(self._hass, self._client.address) if available else None
+        session = _Session(audio)
         self._session = session
         self._connection.borrow_input(self.async_stop)
-        await session.audio.open()
+        if audio is None:
+            return session
+        await audio.open()
         if not await self._async_reaches_bluetooth(session):
             _LOGGER.debug("Connecting audio did not move the soundbar; choosing it")
             await self._client.select_function(Function.BLUETOOTH)
             if not await self._async_reaches_bluetooth(session):
                 raise AudioError("The soundbar did not move to Bluetooth")
-        await session.audio.find_output()
+        await audio.find_output()
         return session
 
     async def _async_reaches_bluetooth(self, session: _Session) -> bool:
@@ -217,12 +234,16 @@ class SpeakerTest:
         return self._client.state.function == Function.BLUETOOTH
 
     async def _async_play_on(
-        self, session: _Session, speaker: Speaker, sound: str
+        self,
+        session: _Session,
+        audio: BluetoothAudio,
+        speaker: Speaker,
+        sound: str,
     ) -> None:
         """Play the sound with the other speakers muted, until it is over."""
         try:
             await self._client.mute_speakers(EVERY_SPEAKER & ~speaker)
-            playing = asyncio.create_task(session.audio.play(sound))
+            playing = asyncio.create_task(audio.play(sound))
             over = asyncio.create_task(session.over.wait())
             try:
                 await asyncio.wait([playing, over], return_when=asyncio.FIRST_COMPLETED)
@@ -237,22 +258,29 @@ class SpeakerTest:
 
     async def _async_end_later(self, session: _Session) -> None:
         with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(FOLLOW_UP_SECONDS):
+            async with asyncio.timeout(
+                CURRENT_SOUND_SECONDS if session.audio is None else FOLLOW_UP_SECONDS
+            ):
                 await session.over.wait()
         async with self._lock:
             self._ending = None
             await self._async_end()
 
     async def _async_end(self) -> None:
-        """Disconnect audio and put the input back."""
+        """Disconnect audio and put the input back, or unmute the speakers."""
         session, self._session = self._session, None
         if session is None:
             return
         try:
-            await session.audio.close()
+            if session.audio is None:
+                await self._async_unmute()
+            else:
+                await session.audio.close()
         finally:
             # An input chosen since is left alone.
-            await self._connection.async_return_input(switch=self._on_bluetooth)
+            await self._connection.async_return_input(
+                switch=session.audio is not None and self._on_bluetooth
+            )
 
     async def _async_unmute(self) -> None:
         if not self._client.connected:
@@ -317,15 +345,28 @@ class SpeakerTestButton(LGSoundbarEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Play the sound on this speaker only."""
-        description = self.entity_description
         try:
-            await self._command(
-                self._test.async_play(description.speaker, description.sound)
-            )
+            played = await self._async_play()
         except AudioError as err:
             _LOGGER.debug("Speaker test failed: %s", err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="speaker_test_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        if not played:
+            # Shown while the speaker plays alone.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_test_sound"
+            )
+
+    async def _async_play(self) -> bool:
+        description = self.entity_description
+        try:
+            return await self._test.async_play(description.speaker, description.sound)
+        except LGSoundbarError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
                 translation_placeholders={"error": str(err)},
             ) from err

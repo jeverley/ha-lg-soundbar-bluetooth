@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 # The service a soundbar plays Bluetooth audio (A2DP) with.
 AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb"
 # The Supervisor's audio service, as Home Assistant's container sees it.
-PULSE_SERVER = "unix:/run/audio/pulse.sock"
+PULSE_SOCKET = "/run/audio/pulse.sock"
 # In milliseconds. Without a short buffer, ffmpeg hands the whole sound over
 # at once and disconnects before any of it plays.
 BUFFER = "200"
@@ -42,6 +42,11 @@ PLAY_TIMEOUT = 12.0
 
 class AudioError(Exception):
     """Sound could not be played to the soundbar."""
+
+
+async def async_audio_available(hass: HomeAssistant) -> bool:
+    """Return whether this installation has the Supervisor's audio service."""
+    return await hass.async_add_executor_job(os.path.exists, PULSE_SOCKET)
 
 
 class BluetoothAudio:
@@ -148,7 +153,7 @@ class BluetoothAudio:
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                env={**os.environ, "PULSE_SERVER": PULSE_SERVER},
+                env={**os.environ, "PULSE_SERVER": f"unix:{PULSE_SOCKET}"},
             )
         except OSError as err:
             raise AudioError(f"Could not start ffmpeg: {err}") from err
