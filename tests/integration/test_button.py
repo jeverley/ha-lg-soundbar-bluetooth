@@ -149,6 +149,7 @@ def ffmpeg(tmp_path: Path) -> Generator[FakeFfmpeg]:
         patch(f"{AUDIO}.OUTPUT_INTERVAL", 0.01),
         patch(f"{AUDIO}.PLAY_TIMEOUT", 1.0),
         patch(f"{BUTTONS}.MOVE_WAIT", 0.3),
+        patch(f"{BUTTONS}.VOLUME_WAIT", 0.3),
         patch(f"{BUTTONS}.FOLLOW_UP_SECONDS", 0.3),
     ):
         yield fake
@@ -254,6 +255,49 @@ async def test_a_button_plays_its_sound_on_its_speaker(
     assert last_input(ready) == "Optical/HDMI ARC"
 
 
+def volumes(soundbar: FakeSoundbar) -> list[int]:
+    return [f.payload[1] for f in soundbar.sent if f.minor == 0x02 and f.payload]
+
+
+async def test_sounds_play_at_the_test_volume(
+    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
+) -> None:
+    s65tr.sent.clear()
+    await press(hass, MAIN)
+    assert s65tr.volume == 10
+    kinds = [(f.major, f.minor) for f in s65tr.sent if f.payload]
+    # Before the sound, and so before the mute that precedes it.
+    assert kinds.index((BLUETOOTH, 0x02)) < kinds.index(MUTE)
+    await press(hass, SUBWOOFER)
+    await wait_for(lambda: s65tr.function == EARC)
+    assert s65tr.volume == 15
+    assert volumes(s65tr) == [10, 15]
+
+
+async def test_a_volume_chosen_after_a_test_is_kept(
+    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
+) -> None:
+    await press(hass, MAIN)
+    await ready.runtime_data.client.set_volume(12)
+    await wait_for(lambda: s65tr.function == EARC)
+    assert s65tr.volume == 12
+
+
+async def test_nothing_plays_if_the_test_volume_does_not_take(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    with (
+        patch.object(ready.runtime_data.client, "set_volume"),
+        pytest.raises(HomeAssistantError, match="did not take the test volume"),
+    ):
+        await press(hass, MAIN)
+    assert ffmpeg.played == []
+    assert s65tr.function == EARC
+
+
 async def test_a_follow_up_uses_the_same_audio_connection(
     hass: HomeAssistant,
     s65tr: FakeSoundbar,
@@ -352,6 +396,7 @@ async def test_turning_off_puts_the_input_back_first(
         )
     assert not bluez.open
     assert s65tr.switched_off_on == EARC
+    assert s65tr.volume == 15
 
 
 async def test_unloading_ends_a_test(
@@ -369,6 +414,7 @@ async def test_unloading_ends_a_test(
         await pressing
     assert s65tr.muted_speakers == 0
     assert s65tr.function == EARC
+    assert s65tr.volume == 15
     assert not bluez.open
 
 
@@ -473,6 +519,7 @@ async def test_a_failed_test_puts_everything_back_at_once(
         await press(hass, MAIN)
     assert s65tr.muted_speakers == 0
     assert s65tr.function == EARC
+    assert s65tr.volume == 15
     assert not bluez.open
 
 

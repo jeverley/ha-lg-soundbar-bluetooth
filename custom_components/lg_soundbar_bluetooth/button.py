@@ -62,6 +62,12 @@ CURRENT_SOUND_SECONDS = 5.0
 # How long connecting audio has to move the soundbar to Bluetooth, and then
 # choosing Bluetooth has to, in seconds.
 MOVE_WAIT = 3.0
+# The volume the LG app's sound check sets, on the soundbar's own scale.
+TEST_VOLUME = 10
+# How long the soundbar has to report the test volume, and how often it is
+# asked: it may still be busy moving to Bluetooth.
+VOLUME_WAIT = 1.5
+VOLUME_ATTEMPTS = 2
 # Buttons of an earlier test build.
 OBSOLETE_KEYS = ["test_tone", "test_tone_subwoofer"]
 
@@ -140,6 +146,10 @@ class _Session:
 
     # None without the audio service: what is playing is the sound.
     audio: BluetoothAudio | None
+    # The volume to put back, once the test volume has been asked for.
+    volume: int | None = None
+    # Whether the soundbar has reported the test volume.
+    quiet: bool = False
     # Whether the soundbar has reached Bluetooth since the session began.
     on_bluetooth: bool = False
     # Set when the soundbar leaves Bluetooth or the connection drops, or when
@@ -151,9 +161,9 @@ class SpeakerTest:
     """Plays a sound on one speaker at a time, as the LG app's sound check does.
 
     Connects audio, which moves the soundbar to Bluetooth, mutes the other
-    speakers, plays the sound and unmutes them. The soundbar then stays on
+    speakers, plays the sound at a fixed volume and unmutes them. The soundbar then stays on
     Bluetooth for a few seconds, so another speaker can be tested at once,
-    before audio is disconnected and the input put back. An input chosen in
+    before audio is disconnected and the volume and input are put back. An input chosen in
     the meantime is left alone. Speakers the soundbar reports muted outside a
     test (left by a test whose connection dropped) are unmuted.
     """
@@ -215,7 +225,34 @@ class SpeakerTest:
             if not await self._async_reaches_bluetooth(session):
                 raise AudioError("The soundbar did not move to Bluetooth")
         await audio.find_output()
+        await self._async_set_test_volume(session)
         return session
+
+    async def _async_set_test_volume(self, session: _Session) -> None:
+        """Set the volume for the test; nothing plays until it has taken."""
+        if (volume := self._client.state.volume) is None:
+            raise AudioError("The soundbar has not reported its volume")
+        session.volume = volume
+        loop = asyncio.get_running_loop()
+        for _ in range(VOLUME_ATTEMPTS):
+            await self._client.set_volume(TEST_VOLUME)
+            deadline = loop.time() + VOLUME_WAIT
+            while loop.time() < deadline:
+                if self._client.state.volume == TEST_VOLUME:
+                    session.quiet = True
+                    _LOGGER.debug("Test volume set; it was %s", volume)
+                    return
+                await asyncio.sleep(0.05)
+        raise AudioError("The soundbar did not take the test volume")
+
+    async def _async_restore_volume(self, session: _Session) -> None:
+        """Put the volume back, unless someone changed it since."""
+        if session.volume is None or not self._client.connected:
+            return
+        if session.quiet and self._client.state.volume != TEST_VOLUME:
+            return
+        with contextlib.suppress(LGSoundbarError):
+            await self._client.set_volume(session.volume)
 
     async def _async_reaches_bluetooth(self, session: _Session) -> bool:
         loop = asyncio.get_running_loop()
@@ -267,7 +304,7 @@ class SpeakerTest:
             await self._async_end()
 
     async def _async_end(self) -> None:
-        """Disconnect audio and put the input back, or unmute the speakers."""
+        """Put the volume and input back, or without audio unmute the speakers."""
         session, self._session = self._session, None
         if session is None:
             return
@@ -275,6 +312,8 @@ class SpeakerTest:
             if session.audio is None:
                 await self._async_unmute()
             else:
+                # First, so a test that is cut short still puts it back.
+                await self._async_restore_volume(session)
                 await session.audio.close()
         finally:
             # An input chosen since is left alone.
