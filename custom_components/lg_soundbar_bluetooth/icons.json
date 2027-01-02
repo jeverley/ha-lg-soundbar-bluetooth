@@ -17,6 +17,9 @@
     "button": {
       "test_tone": {
         "default": "mdi:speaker-play"
+      },
+      "test_tone_subwoofer": {
+        "default": "mdi:sine-wave"
       }
     },
     "media_player": {

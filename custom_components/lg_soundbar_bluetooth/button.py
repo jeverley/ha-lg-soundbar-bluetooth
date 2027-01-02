@@ -1,4 +1,4 @@
-"""Test build only: play a test tone to the soundbar over Bluetooth audio.
+"""Test build only: play test tones to the soundbar over Bluetooth audio.
 
 Finds out whether Home Assistant can play to the soundbar at all. Each step
 is logged with how long it took, so a failure points to one cause.
@@ -41,9 +41,18 @@ AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb"
 # The Supervisor's audio service, as Home Assistant's container sees it.
 PULSE_SERVER = "unix:/run/audio/pulse.sock"
 
-# Pink noise, then silence: ffmpeg disconnects without waiting for what it
-# has buffered to play, so the silence is what gets cut off.
-TONE = "anoisesrc=color=pink:amplitude=0.25:sample_rate=48000:duration=3,apad=pad_dur=1"
+# Each button's sound: pink noise, and the low tone LG's app tests a
+# subwoofer with. Silence follows: ffmpeg disconnects without waiting for what
+# it has buffered to play, so the silence is what gets cut off.
+TONES = {
+    "test_tone": (
+        "anoisesrc=color=pink:amplitude=0.25:sample_rate=48000:duration=3"
+        ",apad=pad_dur=1"
+    ),
+    "test_tone_subwoofer": (
+        "sine=frequency=60:sample_rate=48000:duration=3.9,apad=pad_dur=1"
+    ),
+}
 # In milliseconds. Without a short buffer, ffmpeg hands the whole tone over
 # at once and disconnects before any of it plays.
 BUFFER = "200"
@@ -52,7 +61,7 @@ CONNECT_TIMEOUT = 20.0
 # PulseAudio can wait 3 seconds for a device's other profiles.
 OUTPUT_TIMEOUT = 10.0
 OUTPUT_INTERVAL = 0.5
-# The tone and its silence take about 4 seconds.
+# A tone and its silence take up to 5 seconds.
 PLAY_TIMEOUT = 12.0
 # When to look at the audio stream while the tone plays.
 LOOK_AFTER = 1.5
@@ -67,19 +76,20 @@ async def async_setup_entry(
     entry: LGSoundbarConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the test tone button."""
-    async_add_entities([TestToneButton(entry)])
+    """Set up the test tone buttons."""
+    async_add_entities(TestToneButton(entry, key) for key in TONES)
 
 
 class TestToneButton(LGSoundbarEntity, ButtonEntity):
-    """Plays 3 seconds of pink noise to the soundbar over Bluetooth audio."""
+    """Plays a tone to the whole soundbar over Bluetooth audio."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_translation_key = "test_tone"
 
-    def __init__(self, entry: LGSoundbarConfigEntry) -> None:
+    def __init__(self, entry: LGSoundbarConfigEntry, key: str) -> None:
         """Initialise the button."""
-        super().__init__(entry, "test_tone")
+        super().__init__(entry, key)
+        self._attr_translation_key = key
+        self._tone = TONES[key]
         self._started = 0.0
         self._last_seen = ""
 
@@ -109,7 +119,7 @@ class TestToneButton(LGSoundbarEntity, ButtonEntity):
         """Connect audio, play the tone and disconnect audio."""
         self._started = time.monotonic()
         self._last_seen = self._seen()
-        self._log("pressed; soundbar: %s", self._last_seen)
+        self._log("pressed for %s; soundbar: %s", self._tone, self._last_seen)
         stop_watching = self.connection.register_callback(self._log_change)
         try:
             await self._async_play()
@@ -197,7 +207,7 @@ class TestToneButton(LGSoundbarEntity, ButtonEntity):
         started = time.monotonic()
         process = await self._async_ffmpeg(
             *("-nostdin", "-nostats", "-loglevel", "verbose"),
-            *("-f", "lavfi", "-i", TONE, "-ac", "2"),
+            *("-f", "lavfi", "-i", self._tone, "-ac", "2"),
             *("-f", "pulse", "-buffer_duration", BUFFER, "-device", output),
             "Home Assistant test tone",
         )

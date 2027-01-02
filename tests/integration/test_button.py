@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .test_init import setup
 
 BUTTON = "button.lg_g1_xx_play_test_tone"
+SUBWOOFER = "button.lg_g1_xx_play_subwoofer_test_tone"
 MODULE = "custom_components.lg_soundbar_bluetooth.button"
 DEVICE = f"/org/bluez/hci0/dev_{ADDRESS.upper().replace(':', '_')}"
 OUTPUT = f"bluez_sink.{ADDRESS.upper().replace(':', '_')}.a2dp_sink"
@@ -126,9 +127,9 @@ def ffmpeg(tmp_path: Path) -> Generator[FakeFfmpeg]:
         yield fake
 
 
-async def press(hass: HomeAssistant) -> None:
+async def press(hass: HomeAssistant, button: str = BUTTON) -> None:
     await hass.services.async_call(
-        BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: BUTTON}, blocking=True
+        BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: button}, blocking=True
     )
 
 
@@ -156,6 +157,20 @@ async def test_plays_to_the_soundbar_and_disconnects(
     assert "audio streams while playing: [{'State': 'active'}]" in caplog.text
     assert "matches the usual name" in caplog.text
     assert not bluez.open
+
+
+async def test_each_button_plays_its_own_tone(
+    hass: HomeAssistant,
+    mock_client: FakeSoundbar,
+    config_entry: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    await setup(hass, config_entry)
+    await press(hass)
+    assert any("anoisesrc=color=pink" in arg for arg in ffmpeg.played)
+    await press(hass, SUBWOOFER)
+    assert any("sine=frequency=60" in arg for arg in ffmpeg.played)
 
 
 async def test_audio_already_connected_is_left_connected(

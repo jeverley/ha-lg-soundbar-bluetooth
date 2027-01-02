@@ -81,6 +81,9 @@
     "button": {
       "test_tone": {
         "name": "Play test tone"
+      },
+      "test_tone_subwoofer": {
+        "name": "Play subwoofer test tone"
       }
     },
     "number": {
