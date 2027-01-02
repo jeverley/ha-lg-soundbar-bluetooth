@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -58,6 +58,8 @@ class FakeBlueZ:
         self.refuse: str | None = None
         self.calls: list[str] = []
         self.open = False
+        # Called when audio connects.
+        self.connected: Callable[[], None] = lambda: None
 
     async def connect(self) -> FakeBlueZ:
         self.open = True
@@ -77,6 +79,8 @@ class FakeBlueZ:
                 message_type=MessageType.ERROR, error_name=self.refuse, body=["no"]
             )
         self.audio = message.member == "ConnectProfile"
+        if self.audio:
+            self.connected()
         return self._reply()
 
     def _reply(self, *body: Any) -> SimpleNamespace:
@@ -131,6 +135,15 @@ def move(soundbar: FakeSoundbar, function: int) -> None:
     soundbar.function = function
     if soundbar.link is not None:
         soundbar.link.deliver(Frame(0x00, 0x0B, bytes([function])).encode())
+
+
+def turn_up(soundbar: FakeSoundbar, volume: int) -> None:
+    """Change the volume on the soundbar, which it reports."""
+    soundbar.volume = volume
+    if soundbar.link is not None:
+        soundbar.link.deliver(
+            Frame(soundbar.function, 0x02, bytes([40, volume])).encode()
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -280,13 +293,64 @@ async def test_sounds_play_at_the_test_volume(
     assert s65tr.sent.count(Frame(0x0D, 0x24, b"\x00\x00")) == 1
 
 
-async def test_a_volume_chosen_after_a_test_is_kept(
-    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
+START = Frame(0x0D, 0x24, b"\x00\x00")
+
+
+async def test_a_volume_changed_between_tests_is_undone(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    ffmpeg: FakeFfmpeg,
 ) -> None:
+    with slow_follow_up():
+        await press(hass, MAIN)
+        turn_up(s65tr, 30)
+        s65tr.sent.clear()
+        await press(hass, SUBWOOFER)
+    # The sound check is started again before the sound, for its volume.
+    assert s65tr.sent.index(START) < s65tr.sent.index(Frame(*MUTE, b"\x19"))
+    assert s65tr.volume == 10
+    # And a change after the last test is undone as well.
+    turn_up(s65tr, 12)
+    await hass.config_entries.async_unload(ready.entry_id)
+    assert s65tr.function == EARC
+    assert s65tr.volume == 15
+
+
+async def test_connecting_audio_may_change_the_volume(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    bluez.connected = lambda: turn_up(s65tr, 30)
     await press(hass, MAIN)
-    await ready.runtime_data.client.set_volume(12)
-    await wait_for(lambda: s65tr.function == EARC)
-    await wait_for(lambda: s65tr.volume == 12)
+    assert ffmpeg.played
+    assert s65tr.sent.count(START) == 2
+    assert s65tr.volume == 10
+    await wait_for(lambda: s65tr.volume == 15)
+
+
+async def test_a_loud_soundbar_plays_nothing_and_is_turned_back_down(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    def connected() -> None:
+        s65tr.sound_check = False
+        turn_up(s65tr, 30)
+
+    bluez.connected = connected
+    with pytest.raises(HomeAssistantError, match="did not get ready.*volume 30"):
+        await press(hass, MAIN)
+    assert ffmpeg.played == []
+    # Started again once, not over and over.
+    assert s65tr.sent.count(START) == 2
+    assert s65tr.function == EARC
+    assert s65tr.volume == 15
 
 
 async def test_a_follow_up_uses_the_same_audio_connection(
@@ -517,44 +581,6 @@ async def test_a_dropped_connection_ends_a_test(
     assert last_input(ready) == "Optical/HDMI ARC"
 
 
-async def test_without_the_audio_service_what_is_playing_is_the_sound(
-    hass: HomeAssistant,
-    s65tr: FakeSoundbar,
-    ready: MockConfigEntry,
-    bluez: FakeBlueZ,
-    ffmpeg: FakeFfmpeg,
-) -> None:
-    with (
-        patch(f"{BUTTONS}.async_audio_missing", return_value="no audio"),
-        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.3),
-    ):
-        for button, mask in ((MAIN, 0x1A), (SUBWOOFER, 0x19)):
-            with pytest.raises(
-                ServiceValidationError, match="Bluetooth audio unavailable"
-            ):
-                await press(hass, button)
-            await wait_for(lambda m=mask: s65tr.muted_speakers == m)
-        await wait_for(lambda: s65tr.muted_speakers == 0)
-    # The second test took over from the first, with no unmute between.
-    assert mutes(s65tr) == [b"\x1a", b"\x19", b"\x00"]
-    assert s65tr.function == EARC
-    assert bluez.calls == []
-    assert ffmpeg.played == []
-
-
-async def test_unloading_unmutes_without_the_audio_service(
-    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
-) -> None:
-    with (
-        patch(f"{BUTTONS}.async_audio_missing", return_value="no audio"),
-        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 60),
-    ):
-        with pytest.raises(ServiceValidationError):
-            await press(hass, REAR_LEFT)
-        await hass.config_entries.async_unload(ready.entry_id)
-    assert s65tr.muted_speakers == 0
-
-
 @pytest.mark.parametrize("missing", ["service", "source", "ffmpeg", "server", "pulse"])
 async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
     hass: HomeAssistant,
@@ -563,6 +589,7 @@ async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
     missing: str,
 ) -> None:
     if missing == "service":
@@ -579,12 +606,17 @@ async def test_a_system_without_bluetooth_audio_leaves_the_soundbar_alone(
             else ""
         )
         Path(ffmpeg.binary).write_text(f"#!/bin/sh\necho '{said}'\n")
-    with (
-        patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.2),
-        pytest.raises(ServiceValidationError, match="Bluetooth audio unavailable"),
-    ):
+    with pytest.raises(ServiceValidationError, match="Bluetooth audio unavailable"):
         await press(hass, MAIN)
-    await wait_for(lambda: mutes(s65tr) == [b"\x1a", b"\x00"])
+    reason = {
+        "service": "there is no audio service",
+        "source": "does not list this system as an audio source",
+    }.get(missing, "ffmpeg")
+    assert any(
+        record.levelname == "WARNING" and reason in record.getMessage()
+        for record in caplog.records
+    )
+    assert s65tr.sent == []
     assert s65tr.function == EARC
     assert s65tr.volume == 15
     assert bluez.calls == []
