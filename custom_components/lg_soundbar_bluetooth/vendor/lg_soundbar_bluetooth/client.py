@@ -503,12 +503,33 @@ class LGSoundbar:
             raise ValueError(f"{command!r} is not an on/off setting")
         await self._send(Frame(Category.UTILITY, command, bytes((int(enabled),))))
 
+    async def ask_sound_check(self) -> None:
+        """Ask what the sound check needs; the answer is state.sound_check."""
+        self.state.sound_check = None
+        await self._send(
+            Frame(Category.UTILITY, UtilityCommand.SMART_DIAGNOSIS, b"\x02")
+        )
+
+    async def ask_volume(self) -> None:
+        """Ask for the volume and mute, which update the state.
+
+        The LG app asks for the volume this way during a sound check. The
+        input's state is asked for as well, as it has the mute too.
+        """
+        function = self._require_function()
+        await self._send_many(
+            (
+                Frame(Category.UTILITY, UtilityCommand.SMART_DIAGNOSIS, b"\x04"),
+                Frame(function, FunctionCommand.CURR_FEATURE_STATE),
+            )
+        )
+
     async def start_sound_check(self) -> None:
         """Start the soundbar's sound check, as the LG app does.
 
-        The soundbar moves to Bluetooth and sets its volume to 10; the sound
-        is then played to it over Bluetooth audio. It is left by selecting
-        another input.
+        The soundbar moves to the input and volume it gives for
+        ask_sound_check; the sound is then played to it over Bluetooth audio.
+        The app ends it by selecting the input the soundbar was on.
         """
         # Run, initialise sound check.
         await self._send(

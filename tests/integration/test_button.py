@@ -150,8 +150,10 @@ def ffmpeg(tmp_path: Path) -> Generator[FakeFfmpeg]:
         patch(f"{AUDIO}.PULSE_SOCKET", str(tmp_path / "pulse.sock")),
         patch(f"{AUDIO}.OUTPUT_INTERVAL", 0.01),
         patch(f"{AUDIO}.PLAY_TIMEOUT", 1.0),
-        patch(f"{BUTTONS}.MOVE_WAIT", 0.3),
-        patch(f"{BUTTONS}.VOLUME_WAIT", 0.3),
+        patch(f"{BUTTONS}.INFO_WAIT", 0.3),
+        patch(f"{BUTTONS}.READY_WAIT", 0.3),
+        patch(f"{BUTTONS}.READY_INTERVAL", 0.02),
+        patch(f"{BUTTONS}.VOLUME_WAIT", 0.05),
         patch(f"{BUTTONS}.FOLLOW_UP_SECONDS", 0.3),
     ):
         yield fake
@@ -267,15 +269,15 @@ async def test_sounds_play_at_the_test_volume(
     s65tr.sent.clear()
     await press(hass, MAIN)
     assert s65tr.volume == 10
-    # Set by the sound check, before the mute that precedes the sound.
+    # Started before the mute that precedes the sound.
     kinds = [(f.major, f.minor) for f in s65tr.sent if f.payload]
     assert kinds.index((0x0D, 0x24)) < kinds.index(MUTE)
     await press(hass, SUBWOOFER)
     await wait_for(lambda: s65tr.function == EARC)
-    assert s65tr.volume == 15
+    await wait_for(lambda: s65tr.volume == 15)
     assert volumes(s65tr) == [15]
     # Once for the two tests.
-    assert [(f.major, f.minor) for f in s65tr.sent].count((0x0D, 0x24)) == 1
+    assert s65tr.sent.count(Frame(0x0D, 0x24, b"\x00\x00")) == 1
 
 
 async def test_a_volume_chosen_after_a_test_is_kept(
@@ -284,23 +286,7 @@ async def test_a_volume_chosen_after_a_test_is_kept(
     await press(hass, MAIN)
     await ready.runtime_data.client.set_volume(12)
     await wait_for(lambda: s65tr.function == EARC)
-    assert s65tr.volume == 12
-
-
-async def test_nothing_plays_if_the_test_volume_does_not_take(
-    hass: HomeAssistant,
-    s65tr: FakeSoundbar,
-    ready: MockConfigEntry,
-    ffmpeg: FakeFfmpeg,
-) -> None:
-    s65tr.sound_check = False
-    with (
-        patch.object(ready.runtime_data.client, "set_volume"),
-        pytest.raises(HomeAssistantError, match="did not take the test volume"),
-    ):
-        await press(hass, MAIN)
-    assert ffmpeg.played == []
-    assert s65tr.function == EARC
+    await wait_for(lambda: s65tr.volume == 12)
 
 
 async def test_a_follow_up_uses_the_same_audio_connection(
@@ -346,10 +332,10 @@ async def test_a_press_during_a_sound_plays_instead_of_it(
     # On Bluetooth throughout, then back.
     assert bluez.calls == ["ConnectProfile"]
     await wait_for(lambda: s65tr.function == EARC)
-    assert s65tr.volume == 15
+    await wait_for(lambda: s65tr.volume == 15)
 
 
-async def test_bluetooth_and_volume_are_set_if_the_sound_check_does_not(
+async def test_nothing_plays_unless_the_soundbar_gets_ready(
     hass: HomeAssistant,
     s65tr: FakeSoundbar,
     ready: MockConfigEntry,
@@ -357,12 +343,75 @@ async def test_bluetooth_and_volume_are_set_if_the_sound_check_does_not(
     ffmpeg: FakeFfmpeg,
 ) -> None:
     s65tr.sound_check = False
-    await press(hass, MAIN)
-    assert s65tr.function == BLUETOOTH
-    assert s65tr.volume == 10
-    assert ffmpeg.played
-    await wait_for(lambda: s65tr.function == EARC)
+    with pytest.raises(HomeAssistantError, match="did not get ready.*volume 15"):
+        await press(hass, MAIN)
+    assert ffmpeg.played == []
+    assert bluez.calls == []
+    assert s65tr.function == EARC
     assert s65tr.volume == 15
+
+
+@pytest.mark.parametrize(
+    ("info", "error"),
+    [
+        (None, "did not say what its sound check needs"),
+        ("0007", "needs something unknown"),
+        ("00c4010a0200", "needs something unknown"),
+    ],
+)
+async def test_the_soundbar_is_left_alone_if_its_needs_are_not_known(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    ffmpeg: FakeFfmpeg,
+    info: str | None,
+    error: str,
+) -> None:
+    s65tr.sound_check_info = None if info is None else bytes.fromhex(info)
+    with pytest.raises(HomeAssistantError, match=error):
+        await press(hass, MAIN)
+    assert ffmpeg.played == []
+    assert s65tr.function == EARC
+    assert volumes(s65tr) == []
+
+
+async def test_a_muted_soundbar_is_muted_again_afterwards(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    client = ready.runtime_data.client
+    await client.set_mute(True)
+    await wait_for(lambda: client.state.muted)
+    await press(hass, MAIN)
+    assert ffmpeg.played
+    assert not s65tr.muted
+    await wait_for(lambda: s65tr.muted)
+    assert s65tr.function == EARC
+    assert s65tr.volume == 15
+
+
+async def test_a_soundbar_that_is_ready_is_not_started(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    move(s65tr, BLUETOOTH)
+    client = ready.runtime_data.client
+    await wait_for(lambda: client.state.function == BLUETOOTH)
+    await client.set_volume(10)
+    await wait_for(lambda: client.state.volume == 10)
+    s65tr.sent.clear()
+    await press(hass, MAIN)
+    await wait_for(lambda: not bluez.open)
+    await hass.async_block_till_done()
+    assert ffmpeg.played
+    assert Frame(0x0D, 0x24, b"\x00\x00") not in s65tr.sent
+    assert s65tr.function == BLUETOOTH
+    assert volumes(s65tr) == []
 
 
 async def test_a_soundbar_already_playing_bluetooth_is_left_on_it(
@@ -380,6 +429,9 @@ async def test_a_soundbar_already_playing_bluetooth_is_left_on_it(
     await wait_for(lambda: not bluez.open)
     assert bluez.calls == []
     assert s65tr.function == BLUETOOTH
+    # Selected again, to end the sound check.
+    await wait_for(lambda: Frame(0x00, 0x01, b"\x07") in s65tr.sent)
+    await wait_for(lambda: s65tr.volume == 15)
 
 
 async def test_an_input_chosen_after_a_test_is_kept(

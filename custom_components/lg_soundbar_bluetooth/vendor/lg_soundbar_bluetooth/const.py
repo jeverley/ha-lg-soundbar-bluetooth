@@ -274,6 +274,16 @@ class Feature2(IntEnum):
     USAGE_STATISTICS = 5 * 8 + 5
 
 
+class SoundCheckItem(IntEnum):
+    """What the soundbar says its sound check needs (0d/24 02)."""
+
+    INPUT = 0
+    VOLUME = 1
+    MUTE = 2
+    WOOFER_LEVEL = 3
+    AUDIO_LINK = 4
+
+
 class Speaker(IntFlag):
     """Speakers to mute with the speaker mute command (0d/44).
 

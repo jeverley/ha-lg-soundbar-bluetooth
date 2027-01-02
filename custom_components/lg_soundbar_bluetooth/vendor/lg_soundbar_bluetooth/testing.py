@@ -153,6 +153,8 @@ class FakeSoundbar:
         self.rear_connected: int | None = None
         # Whether starting the sound check (0d/24) does anything.
         self.sound_check = True
+        # What it says its sound check needs, as an S65TR answered.
+        self.sound_check_info: bytes | None = bytes.fromhex("0007010a020003000401")
         # The speakers muted with the speaker mute command (0d/44).
         self.muted_speakers = 0
         # Firmware chips (MAIN and MICOM) and versions, as the LG app showed.
@@ -273,6 +275,12 @@ class FakeSoundbar:
             return [Frame(0x0D, 0x2C, bytes([self.special_eq]))]
         if key == (0x0D, 0x25) and self.woofer_connected is not None:
             return [Frame(0x0D, 0x25, bytes([self.woofer_connected]))]
+        if key == (0x0D, 0x24) and payload == b"\x02":
+            if self.sound_check_info is None:
+                return []
+            return [Frame(0x0D, 0x24, b"\x02" + self.sound_check_info)]
+        if key == (0x0D, 0x24) and payload == b"\x04":
+            return [Frame(0x0D, 0x24, bytes([0x04, self.volume]))]
         if key == (0x0D, 0x24) and payload == b"\x00\x00":
             # Starts the sound check as an S65TR does: it moves to Bluetooth
             # and sets the volume to 10. Its reply is unconfirmed.
@@ -280,6 +288,8 @@ class FakeSoundbar:
                 return []
             self.function = 0x07
             self.volume = 10
+            # Unconfirmed.
+            self.muted = False
             return [
                 Frame(0x0D, 0x24, b"\x00\x00"),
                 Frame(0x00, 0x0B, b"\x07"),

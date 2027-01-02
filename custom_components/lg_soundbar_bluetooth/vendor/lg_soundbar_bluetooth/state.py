@@ -141,6 +141,9 @@ class SoundbarState:
     # The speakers muted with the speaker mute command (0d/44), as the
     # soundbar last echoed them; None until set on this connection.
     muted_speakers: Speaker | None = None
+    # What the soundbar says its sound check needs, by SoundCheckItem, as
+    # last asked for; None until it answers.
+    sound_check: dict[int, int] | None = None
     # Connection states the current input reported, by command.
     connect_states: dict[int, bool] = field(default_factory=dict)
     firmware_chips: list[int] = field(default_factory=list)
@@ -384,6 +387,14 @@ class SoundbarState:
             self.woofer_connected = _connected(payload[0])
         elif command == UtilityCommand.REAR_STATE:
             self.rear_connected = _connected(payload[0])
+        elif command == UtilityCommand.SMART_DIAGNOSIS:
+            if payload[0] == 0x02:
+                # Pairs of an item and its value.
+                self.sound_check = dict(
+                    zip(payload[1::2], payload[2::2], strict=False)
+                )
+            elif payload[0] == 0x04 and len(payload) == 2:
+                self.volume = payload[1]
         elif command == UtilityCommand.SPEAKER_MUTE:
             self.muted_speakers = Speaker(payload[0]) & ALL_SPEAKERS
 
