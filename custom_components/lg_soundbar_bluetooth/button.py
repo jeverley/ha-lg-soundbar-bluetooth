@@ -234,9 +234,7 @@ class SpeakerTest:
     async def _async_begin(self) -> _Session:
         """Start the sound check and connect audio, if this system can play it."""
         if missing := await async_audio_missing(self._hass):
-            _LOGGER.warning(
-                "Bluetooth audio unavailable, testing with current audio: %s", missing
-            )
+            _LOGGER.debug("No Bluetooth audio: %s", missing)
             self._session = session = _Session(None)
             self._connection.borrow_input(self.async_stop)
             return session

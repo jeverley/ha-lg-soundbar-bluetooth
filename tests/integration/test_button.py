@@ -630,6 +630,7 @@ async def test_a_system_without_bluetooth_audio_leaves_the_input_and_volume(
     caplog: pytest.LogCaptureFixture,
     missing: str,
 ) -> None:
+    caplog.set_level("DEBUG", logger=BUTTONS)
     if missing == "service":
         (tmp_path / "pulse.sock").unlink()
     elif missing == "source":
@@ -655,7 +656,9 @@ async def test_a_system_without_bluetooth_audio_leaves_the_input_and_volume(
         "source": "does not list this system as an audio source",
     }.get(missing, "ffmpeg")
     assert any(
-        record.levelname == "WARNING" and reason in record.getMessage()
+        record.levelname == "DEBUG"
+        and "No Bluetooth audio" in record.getMessage()
+        and reason in record.getMessage()
         for record in caplog.records
     )
     # Nothing but the mute and unmute.
