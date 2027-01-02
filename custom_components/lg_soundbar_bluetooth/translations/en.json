@@ -78,6 +78,11 @@
         "name": "Rear speakers"
       }
     },
+    "button": {
+      "test_tone": {
+        "name": "Play test tone"
+      }
+    },
     "number": {
       "av_sync": {
         "name": "AV sync"
@@ -154,6 +159,9 @@
     },
     "command_failed": {
       "message": "The soundbar did not accept the command: {error}"
+    },
+    "test_tone_failed": {
+      "message": "The test tone did not play: {error}"
     },
     "volume_unknown": {
       "message": "The soundbar has not reported its volume yet."

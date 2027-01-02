@@ -14,6 +14,11 @@
         }
       }
     },
+    "button": {
+      "test_tone": {
+        "default": "mdi:speaker-play"
+      }
+    },
     "media_player": {
       "soundbar": {
         "default": "mdi:soundbar"

@@ -16,6 +16,7 @@ from .const import CONF_FEATURES, CONF_FLAGS, DOMAIN
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
     Platform.SENSOR,
