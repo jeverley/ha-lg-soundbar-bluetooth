@@ -357,7 +357,7 @@ class SpeakerTestButton(LGSoundbarEntity, ButtonEntity):
         if not played:
             # Shown while the speaker plays alone.
             raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="no_test_sound"
+                translation_domain=DOMAIN, translation_key="no_bluetooth_audio"
             )
 
     async def _async_play(self) -> bool:

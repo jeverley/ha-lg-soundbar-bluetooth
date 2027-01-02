@@ -399,7 +399,7 @@ async def test_without_the_audio_service_what_is_playing_is_the_sound(
         patch(f"{BUTTONS}.CURRENT_SOUND_SECONDS", 0.3),
     ):
         for button, mask in ((MAIN, 0x1A), (SUBWOOFER, 0x19)):
-            with pytest.raises(ServiceValidationError, match="No test sound here"):
+            with pytest.raises(ServiceValidationError, match="Bluetooth audio not available"):
                 await press(hass, button)
             await wait_for(lambda m=mask: s65tr.muted_speakers == m)
         await wait_for(lambda: s65tr.muted_speakers == 0)
