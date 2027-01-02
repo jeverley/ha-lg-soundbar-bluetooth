@@ -101,6 +101,8 @@ class SoundbarState:
     functions: list[int] = field(default_factory=list)
     volume: int | None = None
     volume_max: int | None = None
+    # How many times the volume was reported, to tell a new report from an old.
+    volume_reports: int = 0
     muted: bool | None = None
     sound_mode: int | None = None
     sound_modes: list[int] = field(default_factory=list)
@@ -395,6 +397,7 @@ class SoundbarState:
                 )
             elif payload[0] == 0x04 and len(payload) == 2:
                 self.volume = payload[1]
+                self.volume_reports += 1
         elif command == UtilityCommand.SPEAKER_MUTE:
             self.muted_speakers = Speaker(payload[0]) & ALL_SPEAKERS
 
@@ -430,10 +433,12 @@ class SoundbarState:
         if minor == FunctionCommand.VOLUME_CONTROL and len(payload) >= 2:
             self.volume_max = payload[0]
             self.volume = payload[1]
+            self.volume_reports += 1
         elif minor == FunctionCommand.CURR_FEATURE_STATE and len(payload) >= 4:
             self.muted = bool(payload[1] & 1)
             self.volume_max = payload[2]
             self.volume = payload[3]
+            self.volume_reports += 1
         elif minor == FunctionCommand.MUTE and payload:
             self.muted = payload[0] == 1
         elif minor == FunctionCommand.NIGHT_MODE and payload:

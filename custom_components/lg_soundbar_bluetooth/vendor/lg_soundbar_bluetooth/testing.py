@@ -153,6 +153,9 @@ class FakeSoundbar:
         self.rear_connected: int | None = None
         # Whether starting the sound check (0d/24) does anything.
         self.sound_check = True
+        # Whether it answers when asked for the volume (0d/24 04, and
+        # an input's state).
+        self.answers_volume = True
         # What it says its sound check needs, as an S65TR answered.
         self.sound_check_info: bytes | None = bytes.fromhex("0007010a020003000401")
         # The speakers muted with the speaker mute command (0d/44).
@@ -280,6 +283,8 @@ class FakeSoundbar:
                 return []
             return [Frame(0x0D, 0x24, b"\x02" + self.sound_check_info)]
         if key == (0x0D, 0x24) and payload == b"\x04":
+            if not self.answers_volume:
+                return []
             return [Frame(0x0D, 0x24, bytes([0x04, self.volume]))]
         if key == (0x0D, 0x24) and payload == b"\x00\x00":
             # Starts the sound check as an S65TR does: it moves to Bluetooth
@@ -318,6 +323,8 @@ class FakeSoundbar:
                 self.switches[frame.minor] = payload[0] == 1
             return [Frame(0x0D, frame.minor, bytes([self.switches[frame.minor]]))]
         if frame.major != fn:
+            return []
+        if frame.minor == 0x03 and not self.answers_volume:
             return []
         if frame.minor == 0x03:
             return [

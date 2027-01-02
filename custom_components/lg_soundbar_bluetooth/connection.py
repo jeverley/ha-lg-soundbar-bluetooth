@@ -89,7 +89,13 @@ def features_from_state(
     flag of their own are kept once the soundbar has answered for them.
     """
     stored = stored or {}
-    if (features := state.features) is not None:
+    features = state.features
+    # Without the second list, although the soundbar has one, its flags are
+    # not known, and what depends on them is as stored before.
+    flags_known = features is not None and (
+        state.features_2 is not None or Feature.EXTENDED_FEATURES_2 not in features
+    )
+    if features is not None:
         result: dict[str, Any] = {
             FEATURE_LEVELS: _flagged(LEVEL_COMMANDS, features),
             FEATURE_SWITCHES: _flagged(SWITCH_COMMANDS, features),
@@ -118,18 +124,16 @@ def features_from_state(
         if state.sleep_timer_supported is not None
         else _answered(stored, FEATURE_SLEEP_TIMER, state.sleep_timer)
     )
-    result[FEATURE_WOOFER_STATE] = (
-        _answered(stored, FEATURE_WOOFER_STATE, state.woofer_connected)
-        and state.asks_woofer_state
-    )
-    result[FEATURE_REAR_STATE] = (
-        _answered(stored, FEATURE_REAR_STATE, state.rear_connected)
-        and state.asks_rear_state
-    )
+    result[FEATURE_WOOFER_STATE] = _answered(
+        stored, FEATURE_WOOFER_STATE, state.woofer_connected
+    ) and (state.asks_woofer_state or not flags_known)
+    result[FEATURE_REAR_STATE] = _answered(
+        stored, FEATURE_REAR_STATE, state.rear_connected
+    ) and (state.asks_rear_state or not flags_known)
     # Offered by the feature flags; without them, as stored before.
     result[FEATURE_SPEAKER_MUTE] = (
         state.speaker_mute_supported
-        if state.features is not None
+        if flags_known
         else bool(stored.get(FEATURE_SPEAKER_MUTE))
     )
     return result
@@ -401,6 +405,9 @@ class LGSoundbarConnection:
         try:
             if switch and wanted and self.client.connected:
                 await self._switch_to(wanted)
+                if self.client.state.function == Function.BLUETOOTH:
+                    # It did not take; the Bluetooth is still the test's.
+                    self._settled_input = self._current_source()
         except LGSoundbarError as err:
             _LOGGER.debug(
                 "Could not put soundbar %s back on %s: %s",
@@ -412,6 +419,13 @@ class LGSoundbarConnection:
             self._borrowed_input = None
             self._end_test = None
             self._record("speaker test ended", input=self._current_source())
+
+    async def async_choose_input(self) -> None:
+        """End a speaker test for an input someone is about to choose."""
+        if self._end_test is not None:
+            # Not put back, so choosing Bluetooth keeps it.
+            self._borrowed_input = None
+            await self._end_test()
 
     async def _async_end_test(self) -> None:
         if self._end_test is not None:

@@ -208,6 +208,7 @@ class LGSoundbarMediaPlayer(LGSoundbarEntity, MediaPlayerEntity):
                 translation_key="unknown_source",
                 translation_placeholders={"source": source},
             ) from err
+        await self.connection.async_choose_input()
         await self._command(self.client.select_function(function))
 
     @override

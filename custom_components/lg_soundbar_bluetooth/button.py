@@ -9,10 +9,11 @@ whatever the soundbar is playing.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import contextlib
 from dataclasses import dataclass, field
 import logging
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory, Platform
@@ -72,6 +73,9 @@ INFO_WAIT = 3.0
 # the LG app.
 READY_WAIT = 5.0
 READY_INTERVAL = 0.2
+# How long the sound check has to move the soundbar to Bluetooth, if the test
+# is stopped meanwhile.
+MOVE_WAIT = 3.0
 # How long an input has to report its volume after switching to it.
 VOLUME_WAIT = 1.0
 # Buttons of an earlier test build.
@@ -150,16 +154,16 @@ async def async_setup_entry(
 class _Session:
     """Tests in a row, which share one audio connection."""
 
-    # None without the audio service: what is playing is the sound, and the
-    # rest is unused.
-    audio: BluetoothAudio | None
+    # None without the audio service, and until that is known: what is playing
+    # is the sound, and the rest is unused.
+    audio: BluetoothAudio | None = None
     # The volume and mute to put back, as they were before the first test.
     volume: int = 0
     muted: bool = False
     # What the sound check needs, by SoundCheckItem.
     needs: dict[int, int] = field(default_factory=dict)
-    # Whether the sound check was started.
-    started: bool = False
+    # When the sound check was last started, by the event loop's clock.
+    started: float | None = None
     # Whether the soundbar has reached Bluetooth since the session began.
     on_bluetooth: bool = False
     # Set when the soundbar leaves Bluetooth or the connection drops, or when
@@ -233,23 +237,40 @@ class SpeakerTest:
 
     async def _async_begin(self) -> _Session:
         """Start the sound check and connect audio, if this system can play it."""
-        if missing := await async_audio_missing(self._hass):
+        # First, so the test can be stopped from here on.
+        self._session = session = _Session()
+        self._connection.borrow_input(self.async_stop)
+        if missing := await self._async_unless_over(
+            session, async_audio_missing(self._hass)
+        ):
             _LOGGER.debug("No Bluetooth audio: %s", missing)
-            self._session = session = _Session(None)
-            self._connection.borrow_input(self.async_stop)
             return session
         state = self._client.state
         if state.volume is None or state.muted is None:
             raise AudioError("The soundbar has not reported its volume")
-        audio = BluetoothAudio(self._hass, self._client.address)
-        session = _Session(audio, state.volume, state.muted)
-        self._session = session
-        self._connection.borrow_input(self.async_stop)
+        session.volume, session.muted = state.volume, state.muted
+        session.audio = audio = BluetoothAudio(self._hass, self._client.address)
         session.needs = await self._async_ask_needs(session)
         await self._async_get_ready(session)
-        await audio.open()
-        await audio.find_output()
+        await self._async_unless_over(session, audio.open())
+        await self._async_unless_over(session, audio.find_output())
         return session
+
+    async def _async_unless_over[T](
+        self, session: _Session, step: Coroutine[Any, Any, T]
+    ) -> T:
+        """Return what a step returns, or cancel it when the test is over."""
+        doing = asyncio.create_task(step)
+        over = asyncio.create_task(session.over.wait())
+        try:
+            await asyncio.wait([doing, over], return_when=asyncio.FIRST_COMPLETED)
+            if session.over.is_set():
+                raise AudioError("The soundbar was needed for something else")
+            return doing.result()
+        finally:
+            doing.cancel()
+            over.cancel()
+            await asyncio.gather(doing, over, return_exceptions=True)
 
     async def _async_ask_needs(self, session: _Session) -> dict[int, int]:
         """Return the input, volume and mute the sound check needs."""
@@ -284,27 +305,34 @@ class SpeakerTest:
         Nothing plays before the soundbar reports what the sound check needs.
         """
         loop = asyncio.get_running_loop()
-        deadline: float | None = None
+        deadline = loop.time() + READY_WAIT
+        starting = False
+        # Only a volume reported from here on counts.
+        reports = self._client.state.volume_reports
         while True:
             await self._client.ask_volume()
             await asyncio.sleep(READY_INTERVAL)
             session.on_bluetooth = session.on_bluetooth or self._on_bluetooth
             if session.over.is_set():
                 raise AudioError("The soundbar was needed for something else")
-            if self._is_ready(session.needs):
-                return
             state = self._client.state
+            reported = state.volume_reports != reports
+            if reported and self._is_ready(session.needs):
+                return
             found = (
-                f"volume {state.volume}, muted {state.muted}, "
+                f"volume {state.volume if reported else 'not reported'}, "
+                f"muted {state.muted}, "
                 f"{'' if self._on_bluetooth else 'not '}on Bluetooth"
             )
-            if deadline is None:
+            if not starting and (reported or not self._on_bluetooth):
                 _LOGGER.debug(
                     "Starting the sound check%s: %s",
-                    " again" if session.started else "",
+                    "" if session.started is None else " again",
                     found,
                 )
-                session.started = True
+                starting = True
+                reports = state.volume_reports
+                session.started = loop.time()
                 await self._client.start_sound_check()
                 deadline = loop.time() + READY_WAIT
             elif loop.time() > deadline:
@@ -382,6 +410,7 @@ class SpeakerTest:
             await self._async_unmute()
             await self._connection.async_return_input(switch=False)
             return
+        await self._async_wait_for_move(session)
         on_bluetooth = self._on_bluetooth
         try:
             await session.audio.close()
@@ -391,7 +420,7 @@ class SpeakerTest:
         if not self._client.connected:
             return
         try:
-            if session.started and self._on_bluetooth:
+            if session.started is not None and self._on_bluetooth:
                 # The soundbar was on Bluetooth before. Selecting an input is
                 # how the LG app ends the sound check; whether this does is
                 # unconfirmed.
@@ -400,6 +429,19 @@ class SpeakerTest:
             await self._async_restore_volume(session)
         except LGSoundbarError as err:
             _LOGGER.debug("Could not put the soundbar back as it was: %s", err)
+
+    async def _async_wait_for_move(self, session: _Session) -> None:
+        """Wait for a move to Bluetooth under way, so it can be undone."""
+        if session.started is None:
+            return
+        loop = asyncio.get_running_loop()
+        while (
+            self._client.connected
+            and not session.on_bluetooth
+            and not self._on_bluetooth
+            and loop.time() < session.started + MOVE_WAIT
+        ):
+            await asyncio.sleep(0.05)
 
     async def _async_unmute(self) -> None:
         if not self._client.connected:
@@ -412,6 +454,8 @@ class SpeakerTest:
         """Follow the soundbar: end a test it leaves, and undo a stray mute."""
         session = self._session
         if session is not None:
+            if self._on_bluetooth and session.audio is not None:
+                session.on_bluetooth = True
             if not self._client.connected or (
                 session.on_bluetooth and not self._on_bluetooth
             ):

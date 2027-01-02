@@ -36,6 +36,9 @@ PULSE_SOCKET = "/run/audio/pulse.sock"
 BUFFER = "200"
 
 CALL_TIMEOUT = 20.0
+# Shorter, as switching the soundbar off may be waiting for it. BlueZ carries
+# on without us.
+DISCONNECT_TIMEOUT = 3.0
 # PulseAudio can wait 3 seconds for a device's other profiles.
 OUTPUT_TIMEOUT = 10.0
 OUTPUT_INTERVAL = 0.5
@@ -128,6 +131,7 @@ class BluetoothAudio:
                     "org.bluez.Device1",
                     "DisconnectProfile",
                     AUDIO_SINK,
+                    timeout=DISCONNECT_TIMEOUT,
                 )
                 _LOGGER.debug("Disconnected audio of %s", self._address)
         except AudioError as err:
@@ -231,11 +235,16 @@ async def _ffmpeg(hass: HomeAssistant, timeout: float, *args: str) -> str:
 
 
 async def _call(
-    bus: MessageBus, path: str, interface: str, member: str, *args: str
+    bus: MessageBus,
+    path: str,
+    interface: str,
+    member: str,
+    *args: str,
+    timeout: float = CALL_TIMEOUT,
 ) -> list[Any]:
     """Call BlueZ and return the reply."""
     try:
-        async with asyncio.timeout(CALL_TIMEOUT):
+        async with asyncio.timeout(timeout):
             reply = await bus.call(
                 Message(
                     destination="org.bluez",
@@ -247,7 +256,7 @@ async def _call(
                 )
             )
     except TimeoutError as err:
-        raise AudioError(f"{member} had no answer in {CALL_TIMEOUT:.0f} s") from err
+        raise AudioError(f"{member} had no answer in {timeout:.0f} s") from err
     except Exception as err:
         raise AudioError(f"{member} failed: {err}") from err
     if reply is None or reply.message_type == MessageType.ERROR:

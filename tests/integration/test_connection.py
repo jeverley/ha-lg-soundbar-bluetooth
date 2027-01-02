@@ -6,6 +6,7 @@ import asyncio
 from unittest.mock import patch
 
 from bluetooth_classic import ClassicDevice
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.connection import features_from_state
@@ -55,6 +56,18 @@ def test_without_flags_a_missing_reply_keeps_the_stored_setting() -> None:
         [0x09, 0x1D],
         True,
     )
+
+
+@pytest.mark.parametrize("arrived", [True, False])
+def test_a_missing_second_flag_list_keeps_the_speaker_test(arrived: bool) -> None:
+    offered = {"speaker_mute": True, "woofer_state": True, "rear_state": True}
+    state = SoundbarState(
+        features=frozenset({Feature.SMART_DIAGNOSIS, Feature.EXTENDED_FEATURES_2}),
+        # An empty list does decide.
+        features_2=frozenset() if arrived else None,
+    )
+    result = features_from_state(state, {**STORED, **offered})
+    assert {key: result[key] for key in offered} == dict.fromkeys(offered, not arrived)
 
 
 async def test_scanning_survives_unexpected_errors(

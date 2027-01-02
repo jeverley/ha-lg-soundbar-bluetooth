@@ -513,6 +513,7 @@ class LGSoundbar:
     async def ask_volume(self) -> None:
         """Ask for the volume and mute, which update the state.
 
+        An answer adds to state.volume_reports.
         The LG app asks for the volume this way during a sound check. The
         input's state is asked for as well, as it has the mute too.
         """

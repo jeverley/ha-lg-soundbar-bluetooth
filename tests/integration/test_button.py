@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Generator
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +23,11 @@ from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testin
     Frame,
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
+from homeassistant.components.media_player import (
+    ATTR_INPUT_SOURCE,
+    DOMAIN as MP_DOMAIN,
+    SERVICE_SELECT_SOURCE,
+)
 from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -40,6 +45,7 @@ MUTE = (0x0D, 0x44)
 BLUETOOTH = 0x07
 EARC = 0xC4
 USB = 0x40
+CONNECTION = "custom_components.lg_soundbar_bluetooth.connection"
 BUTTONS = "custom_components.lg_soundbar_bluetooth.button"
 AUDIO = "custom_components.lg_soundbar_bluetooth.audio"
 NAME = ADDRESS.upper().replace(":", "_")
@@ -57,6 +63,8 @@ class FakeBlueZ:
         self.audio = False
         self.refuse: str | None = None
         self.calls: list[str] = []
+        # Whether connecting audio never gets an answer.
+        self.hangs = False
         self.open = False
         # Called when audio connects.
         self.connected: Callable[[], None] = lambda: None
@@ -74,6 +82,8 @@ class FakeBlueZ:
         assert message.path == DEVICE
         assert message.body == ["0000110b-0000-1000-8000-00805f9b34fb"]
         self.calls.append(message.member)
+        if message.member == "ConnectProfile" and self.hangs:
+            await asyncio.Event().wait()
         if message.member == "ConnectProfile" and self.refuse:
             return SimpleNamespace(
                 message_type=MessageType.ERROR, error_name=self.refuse, body=["no"]
@@ -545,6 +555,138 @@ async def test_turning_off_puts_the_input_back_first(
     assert not bluez.open
     assert s65tr.switched_off_on == EARC
     assert s65tr.volume == 15
+
+
+async def turn_off(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+
+
+async def test_stopping_waits_for_a_move_under_way(
+    hass: HomeAssistant, s65tr: FakeSoundbar, ready: MockConfigEntry
+) -> None:
+    # It moves only after the test was stopped.
+    s65tr.sound_check = False
+    with patch(f"{BUTTONS}.READY_WAIT", 5):
+        pressing = hass.async_create_task(press(hass, MAIN))
+        await wait_for(lambda: START in s65tr.sent)
+        turning_off = hass.async_create_task(turn_off(hass))
+        await asyncio.sleep(0.2)
+        assert s65tr.switched_off_on is None
+        move(s65tr, BLUETOOTH)
+        turn_up(s65tr, 10)
+        with pytest.raises(HomeAssistantError, match="needed for something else"):
+            await pressing
+        await turning_off
+    assert s65tr.switched_off_on == EARC
+    assert s65tr.volume == 15
+    assert last_input(ready) == "Optical/HDMI ARC"
+
+
+async def test_turning_off_does_not_wait_for_audio_to_connect(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    bluez.hangs = True
+    pressing = hass.async_create_task(press(hass, MAIN))
+    await wait_for(lambda: bluez.calls == ["ConnectProfile"])
+    async with asyncio.timeout(5):
+        await turn_off(hass)
+    with pytest.raises(HomeAssistantError, match="needed for something else"):
+        await pressing
+    # BlueZ may connect it after all.
+    assert bluez.calls == ["ConnectProfile", "DisconnectProfile"]
+    assert not bluez.open
+    assert ffmpeg.played == []
+    assert s65tr.switched_off_on == EARC
+
+
+async def test_a_test_can_be_stopped_while_checking_for_audio(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    checking = asyncio.Event()
+
+    async def check(hass: HomeAssistant) -> None:
+        checking.set()
+        await asyncio.Event().wait()
+
+    with patch(f"{BUTTONS}.async_audio_missing", check):
+        pressing = hass.async_create_task(press(hass, MAIN))
+        await checking.wait()
+        async with asyncio.timeout(5):
+            await turn_off(hass)
+        with pytest.raises(HomeAssistantError, match="needed for something else"):
+            await pressing
+    assert START not in s65tr.sent
+    assert s65tr.muted_speakers == 0
+    assert s65tr.switched_off_on == EARC
+
+
+async def test_bluetooth_is_not_remembered_if_the_input_does_not_go_back(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+) -> None:
+    s65tr.ignored_modes = set(range(256))
+    with patch(f"{CONNECTION}.SWITCH_WAIT", 0.1):
+        await press(hass, MAIN)
+        await wait_for(lambda: s65tr.volume == 15)
+    turn_up(s65tr, 16)
+    await hass.async_block_till_done()
+    assert s65tr.function == BLUETOOTH
+    assert last_input(ready) == "Optical/HDMI ARC"
+
+
+@pytest.mark.parametrize(
+    ("source", "function"), [("Bluetooth", BLUETOOTH), ("USB", USB)]
+)
+async def test_an_input_chosen_in_home_assistant_is_kept(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    source: str,
+    function: int,
+) -> None:
+    with slow_follow_up():
+        await press(hass, MAIN)
+        await hass.services.async_call(
+            MP_DOMAIN,
+            SERVICE_SELECT_SOURCE,
+            {ATTR_ENTITY_ID: MEDIA_PLAYER, ATTR_INPUT_SOURCE: source},
+            blocking=True,
+        )
+    assert not bluez.open
+    await wait_for(lambda: last_input(ready) == source)
+    assert s65tr.function == function
+    assert s65tr.volume == 15
+
+
+async def test_nothing_plays_on_an_old_volume_report(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    def connected() -> None:
+        # Louder, without saying so.
+        s65tr.volume = 30
+        s65tr.answers_volume = False
+
+    bluez.connected = connected
+    with pytest.raises(HomeAssistantError, match="volume not reported"):
+        await press(hass, MAIN)
+    assert ffmpeg.played == []
+    assert s65tr.function == EARC
 
 
 async def test_unloading_ends_a_test(
