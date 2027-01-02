@@ -79,11 +79,20 @@
       }
     },
     "button": {
-      "test_tone": {
-        "name": "Play test tone"
+      "test_main": {
+        "name": "Test main speaker"
       },
-      "test_tone_subwoofer": {
-        "name": "Play subwoofer test tone"
+      "test_subwoofer": {
+        "name": "Test subwoofer"
+      },
+      "test_rear_left": {
+        "name": "Test rear left speaker"
+      },
+      "test_rear_right": {
+        "name": "Test rear right speaker"
+      },
+      "test_rears": {
+        "name": "Test rear speakers"
       }
     },
     "number": {
@@ -163,8 +172,8 @@
     "command_failed": {
       "message": "The soundbar did not accept the command: {error}"
     },
-    "test_tone_failed": {
-      "message": "The test tone did not play: {error}"
+    "speaker_test_failed": {
+      "message": "The speaker test did not play: {error}"
     },
     "volume_unknown": {
       "message": "The soundbar has not reported its volume yet."

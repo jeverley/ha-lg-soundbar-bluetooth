@@ -19,12 +19,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from lg_soundbar_bluetooth import (
-    SLEEP_TIMER_CHOICES,
-    Level,
-    UtilityCommand,
-    model_from_name,
-)
 
 from . import LGSoundbarConfigEntry
 from .const import (
@@ -36,6 +30,12 @@ from .const import (
     FEATURE_TONE_MIDDLE,
 )
 from .entity import LGSoundbarEntity, async_remove_unoffered
+from .vendor.lg_soundbar_bluetooth import (
+    SLEEP_TIMER_CHOICES,
+    Level,
+    UtilityCommand,
+    model_from_name,
+)
 
 PARALLEL_UPDATES = 0
 

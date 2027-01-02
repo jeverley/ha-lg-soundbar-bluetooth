@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 import contextlib
 import logging
 import time
@@ -24,21 +24,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util
-from lg_soundbar_bluetooth import (
-    LEVEL_COMMANDS,
-    SETTING_FEATURES,
-    SWITCH_COMMANDS,
-    Feature,
-    Function,
-    LGSoundbar,
-    LGSoundbarError,
-    SoundbarState,
-    UtilityCommand,
-    current_function_name,
-    function_for_name,
-    offered_function_names,
-    offered_sound_mode_names,
-)
 
 from .const import (
     CONF_AUTO_CONNECT,
@@ -60,6 +45,7 @@ from .const import (
     FEATURE_NIGHT_MODE,
     FEATURE_REAR_STATE,
     FEATURE_SLEEP_TIMER,
+    FEATURE_SPEAKER_MUTE,
     FEATURE_SWITCHES,
     FEATURE_TONE,
     FEATURE_TONE_MIDDLE,
@@ -68,6 +54,21 @@ from .const import (
     SWITCH_WAIT,
     TURN_ON_DEFAULT,
     TURN_ON_LAST,
+)
+from .vendor.lg_soundbar_bluetooth import (
+    LEVEL_COMMANDS,
+    SETTING_FEATURES,
+    SWITCH_COMMANDS,
+    Feature,
+    Function,
+    LGSoundbar,
+    LGSoundbarError,
+    SoundbarState,
+    UtilityCommand,
+    current_function_name,
+    function_for_name,
+    offered_function_names,
+    offered_sound_mode_names,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -124,6 +125,12 @@ def features_from_state(
     result[FEATURE_REAR_STATE] = (
         _answered(stored, FEATURE_REAR_STATE, state.rear_connected)
         and state.asks_rear_state
+    )
+    # Offered by the feature flags; without them, as stored before.
+    result[FEATURE_SPEAKER_MUTE] = (
+        state.speaker_mute_supported
+        if state.features is not None
+        else bool(stored.get(FEATURE_SPEAKER_MUTE))
     )
     return result
 
@@ -191,6 +198,11 @@ class LGSoundbarConnection:
         # The input after the connection settled, so later changes the
         # soundbar reports can be told from the ones connecting caused.
         self._settled_input: str | None = None
+        # Set while a speaker test has the soundbar on Bluetooth: ends the
+        # test, which puts the input back.
+        self._end_test: Callable[[], Awaitable[None]] | None = None
+        # The input to put back after it, if the soundbar was not on Bluetooth.
+        self._borrowed_input: str | None = None
         self._reload_pending = False
         self._stopping = False
         self._lock = asyncio.Lock()
@@ -235,6 +247,7 @@ class LGSoundbarConnection:
 
     async def stop(self) -> None:
         """Stop scanning and close the connection."""
+        await self._async_end_test()
         self._stopping = True
         self._remove_client_callback()
         if self._scan_task is not None:
@@ -339,6 +352,7 @@ class LGSoundbarConnection:
         """Switch the soundbar off; it closes the connection as it does."""
         if not self.client.connected and self._visible is False:
             return
+        await self._async_end_test()
         # Switch back first: the soundbar remembers the input it was switched
         # off on, and connecting has just moved it to Bluetooth.
         await self.async_ensure_connected("turn off")
@@ -355,6 +369,7 @@ class LGSoundbarConnection:
         It stays on: scanning carries on, and auto-connect waits until it has
         been seen off. Reason says what asked, for logs and diagnostics.
         """
+        await self._async_end_test()
         async with self._lock:
             if not self.client.connected:
                 return
@@ -367,6 +382,40 @@ class LGSoundbarConnection:
                 await self.client.disconnect()
             finally:
                 self._disconnect_requested = False
+
+    @callback
+    def borrow_input(self, end_test: Callable[[], Awaitable[None]]) -> None:
+        """Note that a speaker test is about to move the soundbar to Bluetooth.
+
+        Until the input is returned, Bluetooth does not count as an input
+        someone chose, and end_test is called before the connection closes.
+        """
+        on_bluetooth = self.client.state.function == Function.BLUETOOTH
+        self._borrowed_input = None if on_bluetooth else self._current_source()
+        self._end_test = end_test
+        self._record("speaker test started", input=self._current_source())
+
+    async def async_return_input(self, *, switch: bool) -> None:
+        """Put back the input a speaker test moved the soundbar from."""
+        wanted = self._borrowed_input
+        try:
+            if switch and wanted and self.client.connected:
+                await self._switch_to(wanted)
+        except LGSoundbarError as err:
+            _LOGGER.debug(
+                "Could not put soundbar %s back on %s: %s",
+                self.client.address,
+                wanted,
+                err,
+            )
+        finally:
+            self._borrowed_input = None
+            self._end_test = None
+            self._record("speaker test ended", input=self._current_source())
+
+    async def _async_end_test(self) -> None:
+        if self._end_test is not None:
+            await self._end_test()
 
     def _option(self, key: str, default: Any) -> Any:
         return self.entry.options.get(key, default)
@@ -437,6 +486,11 @@ class LGSoundbarConnection:
             self._decided("stay", f"already on {wanted}")
             return
         self._decided(f"switch to {wanted}", why)
+        await self._switch_to(wanted)
+
+    async def _switch_to(self, wanted: str) -> None:
+        """Switch to an input, asking again if it does not take."""
+        state = self.client.state
         try:
             function = function_for_name(wanted, state.selectable_functions)
         except ValueError:
@@ -654,7 +708,12 @@ class LGSoundbarConnection:
             # A change after the connection settled was made on the
             # soundbar, its remote or the TV.
             now_on = self._current_source()
-            if now_on and now_on != self._settled_input:
+            # Bluetooth during a speaker test is the test's.
+            borrowed = (
+                self._borrowed_input is not None
+                and self.client.state.function == Function.BLUETOOTH
+            )
+            if now_on and now_on != self._settled_input and not borrowed:
                 self._settled_input = now_on
                 self._remember_input(now_on, "changed while connected")
         if not self.client.connected:

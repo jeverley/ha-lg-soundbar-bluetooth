@@ -1,4 +1,4 @@
-"""Tests for the test tone button, with BlueZ and ffmpeg faked."""
+"""Tests for the speaker test buttons, with BlueZ and ffmpeg faked."""
 
 from __future__ import annotations
 
@@ -9,31 +9,54 @@ from typing import Any
 from unittest.mock import patch
 
 from dbus_fast import Message, MessageType, Variant
-from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.lg_soundbar_bluetooth.const import (
+    CONF_FEATURES,
+    CONF_LAST_INPUT,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    ADDRESS,
+    FakeSoundbar,
+    Frame,
+)
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
-from .test_init import setup
+from .conftest import FEATURES
+from .test_init import MEDIA_PLAYER, setup, wait_for
 
-BUTTON = "button.lg_g1_xx_play_test_tone"
-SUBWOOFER = "button.lg_g1_xx_play_subwoofer_test_tone"
-MODULE = "custom_components.lg_soundbar_bluetooth.button"
-DEVICE = f"/org/bluez/hci0/dev_{ADDRESS.upper().replace(':', '_')}"
-OUTPUT = f"bluez_sink.{ADDRESS.upper().replace(':', '_')}.a2dp_sink"
+MAIN = "button.lg_g1_xx_test_main_speaker"
+SUBWOOFER = "button.lg_g1_xx_test_subwoofer"
+REAR_LEFT = "button.lg_g1_xx_test_rear_left_speaker"
+REAR_RIGHT = "button.lg_g1_xx_test_rear_right_speaker"
+REARS = "button.lg_g1_xx_test_rear_speakers"
+MUTE = (0x0D, 0x44)
+BLUETOOTH = 0x07
+EARC = 0xC4
+USB = 0x40
+BUTTONS = "custom_components.lg_soundbar_bluetooth.button"
+AUDIO = "custom_components.lg_soundbar_bluetooth.audio"
+NAME = ADDRESS.upper().replace(":", "_")
+DEVICE = f"/org/bluez/hci0/dev_{NAME}"
+OUTPUT = f"bluez_sink.{NAME}.a2dp_sink"
 
 
 class FakeBlueZ:
     """A system bus with BlueZ on it, which knows the soundbar."""
 
-    def __init__(self) -> None:
+    def __init__(self, soundbar: FakeSoundbar) -> None:
+        self.soundbar = soundbar
+        # Whether connecting audio moves the soundbar to Bluetooth.
+        self.moves = True
         self.audio = False
         self.refuse: str | None = None
-        self.calls: list[tuple[str, list[Any]]] = []
+        self.calls: list[str] = []
         self.open = False
 
     async def connect(self) -> FakeBlueZ:
@@ -47,15 +70,15 @@ class FakeBlueZ:
         if message.member == "GetManagedObjects":
             return self._reply(self._objects())
         assert message.path == DEVICE
-        self.calls.append((message.member, message.body))
-        if message.member == "ConnectProfile":
-            if self.refuse:
-                return SimpleNamespace(
-                    message_type=MessageType.ERROR, error_name=self.refuse, body=["no"]
-                )
-            self.audio = True
-        else:
-            self.audio = False
+        assert message.body == ["0000110b-0000-1000-8000-00805f9b34fb"]
+        self.calls.append(message.member)
+        if message.member == "ConnectProfile" and self.refuse:
+            return SimpleNamespace(
+                message_type=MessageType.ERROR, error_name=self.refuse, body=["no"]
+            )
+        self.audio = message.member == "ConnectProfile"
+        if self.audio and self.moves:
+            move(self.soundbar, BLUETOOTH)
         return self._reply()
 
     def _reply(self, *body: Any) -> SimpleNamespace:
@@ -69,21 +92,8 @@ class FakeBlueZ:
             DEVICE: {"org.bluez.Device1": {"Address": Variant("s", ADDRESS)}},
         }
         if self.audio:
-            objects[f"{DEVICE}/fd0"] = {
-                "org.bluez.MediaTransport1": {"State": Variant("s", "active")}
-            }
+            objects[f"{DEVICE}/fd0"] = {"org.bluez.MediaTransport1": {}}
         return objects
-
-    @property
-    def members(self) -> list[str]:
-        return [member for member, _ in self.calls]
-
-
-@pytest.fixture
-def bluez() -> Generator[FakeBlueZ]:
-    fake = FakeBlueZ()
-    with patch(f"{MODULE}.MessageBus", return_value=fake):
-        yield fake
 
 
 class FakeFfmpeg:
@@ -114,119 +124,368 @@ class FakeFfmpeg:
         return self._played.read_text().splitlines() if self._played.exists() else []
 
 
-@pytest.fixture
+def move(soundbar: FakeSoundbar, function: int) -> None:
+    """Move the soundbar to another input, which it reports."""
+    soundbar.function = function
+    if soundbar.link is not None:
+        soundbar.link.deliver(Frame(0x00, 0x0B, bytes([function])).encode())
+
+
+@pytest.fixture(autouse=True)
+def bluez(soundbar: FakeSoundbar) -> Generator[FakeBlueZ]:
+    fake = FakeBlueZ(soundbar)
+    with patch(f"{AUDIO}.MessageBus", return_value=fake):
+        yield fake
+
+
+@pytest.fixture(autouse=True)
 def ffmpeg(tmp_path: Path) -> Generator[FakeFfmpeg]:
     fake = FakeFfmpeg(tmp_path)
     with (
-        patch(f"{MODULE}.get_ffmpeg_manager", return_value=fake),
-        patch(f"{MODULE}.OUTPUT_TIMEOUT", 0.5),
-        patch(f"{MODULE}.OUTPUT_INTERVAL", 0.01),
-        patch(f"{MODULE}.LOOK_AFTER", 0.2),
-        patch(f"{MODULE}.PLAY_TIMEOUT", 1.0),
+        patch(f"{AUDIO}.get_ffmpeg_manager", return_value=fake),
+        patch(f"{AUDIO}.OUTPUT_TIMEOUT", 0.5),
+        patch(f"{AUDIO}.OUTPUT_INTERVAL", 0.01),
+        patch(f"{AUDIO}.PLAY_TIMEOUT", 1.0),
+        patch(f"{BUTTONS}.MOVE_WAIT", 0.3),
+        patch(f"{BUTTONS}.FOLLOW_UP_SECONDS", 0.3),
     ):
         yield fake
 
 
-async def press(hass: HomeAssistant, button: str = BUTTON) -> None:
-    await hass.services.async_call(
-        BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: button}, blocking=True
+@pytest.fixture
+def s65tr(soundbar: FakeSoundbar) -> FakeSoundbar:
+    """Give the fake the flags of a soundbar with the speaker by speaker check."""
+    flags = bytearray(soundbar.feature_flags)
+    flags[9] |= 0x80
+    soundbar.feature_flags = bytes(flags)
+    # Subwoofer and rear speaker state notifications, no speaker mute flag.
+    soundbar.feature_flags_2 = bytes([0x03])
+    return soundbar
+
+
+@pytest.fixture
+def offered(config_entry: MockConfigEntry) -> MockConfigEntry:
+    """Return an entry that stores the speaker test as offered."""
+    return MockConfigEntry(
+        domain=config_entry.domain,
+        title=config_entry.title,
+        unique_id=config_entry.unique_id,
+        data={
+            **config_entry.data,
+            CONF_FEATURES: {**FEATURES, "speaker_mute": True},
+        },
+        options=config_entry.options,
     )
 
 
-async def test_plays_to_the_soundbar_and_disconnects(
+async def press(hass: HomeAssistant, entity_id: str) -> None:
+    await hass.services.async_call(
+        BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+
+
+def mutes(soundbar: FakeSoundbar) -> list[bytes]:
+    """Return the masks sent, leaving out queries for the muted speakers."""
+    return [
+        f.payload for f in soundbar.sent if (f.major, f.minor) == MUTE and f.payload
+    ]
+
+
+@pytest.fixture
+async def ready(
     hass: HomeAssistant,
     mock_client: FakeSoundbar,
-    config_entry: MockConfigEntry,
+    s65tr: FakeSoundbar,
+    offered: MockConfigEntry,
+) -> MockConfigEntry:
+    """Set up, connected and on eARC."""
+    await setup(hass, offered)
+    await wait_for(lambda: s65tr.function == EARC)
+    await hass.async_block_till_done()
+    s65tr.sent.clear()
+    return offered
+
+
+def last_input(entry: MockConfigEntry) -> str:
+    return entry.data[CONF_LAST_INPUT]["input"]
+
+
+def slow_follow_up() -> Any:
+    """Keep the soundbar on Bluetooth until something ends the test."""
+    return patch(f"{BUTTONS}.FOLLOW_UP_SECONDS", 60)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "mask", "sound"),
+    [
+        (MAIN, 0x1A, "anoisesrc=color=pink"),
+        (SUBWOOFER, 0x19, "sine=frequency=60"),
+        (REAR_LEFT, 0x13, "anoisesrc=color=pink"),
+        (REAR_RIGHT, 0x0B, "anoisesrc=color=pink"),
+        (REARS, 0x03, "anoisesrc=color=pink"),
+    ],
+)
+async def test_a_button_plays_its_sound_on_its_speaker(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
-    caplog: pytest.LogCaptureFixture,
+    entity_id: str,
+    mask: int,
+    sound: str,
 ) -> None:
-    caplog.set_level("DEBUG", logger=MODULE)
-    ffmpeg.behave(play="sleep 0.5")
-    await setup(hass, config_entry)
-    await press(hass)
-    assert bluez.calls == [
-        ("ConnectProfile", ["0000110b-0000-1000-8000-00805f9b34fb"]),
-        ("DisconnectProfile", ["0000110b-0000-1000-8000-00805f9b34fb"]),
-    ]
+    await press(hass, entity_id)
+    assert mutes(s65tr) == [bytes([mask]), b"\x00"]
     played = ffmpeg.played
     assert played[0] == "unix:/run/audio/pulse.sock"
+    assert played[played.index("-i") + 1].startswith(sound)
     # The output goes in -device; ffmpeg takes the last argument as a name.
     assert played[played.index("-device") + 1] == OUTPUT
-    assert played[-1] == "Home Assistant test tone"
-    assert "audio streams while playing: [{'State': 'active'}]" in caplog.text
-    assert "matches the usual name" in caplog.text
-    assert not bluez.open
+    # Still on Bluetooth, for a follow-up; then back where it was.
+    assert s65tr.function == BLUETOOTH
+    assert bluez.calls == ["ConnectProfile"]
+    await wait_for(lambda: s65tr.function == EARC)
+    assert bluez.calls == ["ConnectProfile", "DisconnectProfile"]
+    await wait_for(lambda: not bluez.open)
+    # The test's Bluetooth is not remembered as the soundbar's input.
+    assert last_input(ready) == "Optical/HDMI ARC"
 
 
-async def test_each_button_plays_its_own_tone(
+async def test_a_follow_up_uses_the_same_audio_connection(
     hass: HomeAssistant,
-    mock_client: FakeSoundbar,
-    config_entry: MockConfigEntry,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+) -> None:
+    await press(hass, MAIN)
+    await press(hass, SUBWOOFER)
+    assert s65tr.function == BLUETOOTH
+    assert bluez.calls == ["ConnectProfile"]
+    assert mutes(s65tr) == [b"\x1a", b"\x00", b"\x19", b"\x00"]
+    # Back to the input before the first test, not the Bluetooth between.
+    await wait_for(lambda: s65tr.function == EARC)
+    assert bluez.calls == ["ConnectProfile", "DisconnectProfile"]
+    # And a later test starts afresh.
+    await wait_for(lambda: not bluez.open)
+    await press(hass, MAIN)
+    assert bluez.calls.count("ConnectProfile") == 2
+    await wait_for(lambda: s65tr.function == EARC)
+
+
+async def test_bluetooth_is_chosen_if_audio_does_not_move_it(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
 ) -> None:
-    await setup(hass, config_entry)
-    await press(hass)
-    assert any("anoisesrc=color=pink" in arg for arg in ffmpeg.played)
-    await press(hass, SUBWOOFER)
-    assert any("sine=frequency=60" in arg for arg in ffmpeg.played)
+    bluez.moves = False
+    await press(hass, MAIN)
+    assert s65tr.function == BLUETOOTH
+    assert ffmpeg.played
+    await wait_for(lambda: s65tr.function == EARC)
 
 
-async def test_audio_already_connected_is_left_connected(
+async def test_a_soundbar_already_playing_bluetooth_is_left_on_it(
     hass: HomeAssistant,
-    mock_client: FakeSoundbar,
-    config_entry: MockConfigEntry,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
 ) -> None:
     bluez.audio = True
-    await setup(hass, config_entry)
-    await press(hass)
+    move(s65tr, BLUETOOTH)
+    await wait_for(lambda: last_input(ready) == "Bluetooth")
+    await press(hass, MAIN)
     assert ffmpeg.played
+    await wait_for(lambda: not bluez.open)
     assert bluez.calls == []
+    assert s65tr.function == BLUETOOTH
+
+
+async def test_an_input_chosen_after_a_test_is_kept(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+) -> None:
+    with slow_follow_up():
+        await press(hass, MAIN)
+        move(s65tr, USB)
+        await wait_for(lambda: not bluez.open)
+    await hass.async_block_till_done()
+    assert s65tr.function == USB
+    assert last_input(ready) == "USB"
+
+
+async def test_choosing_an_input_stops_the_sound(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    ffmpeg.behave(play="exec sleep 60")
+    with patch(f"{AUDIO}.PLAY_TIMEOUT", 30):
+        pressing = hass.async_create_task(press(hass, MAIN))
+        await wait_for(lambda: bool(ffmpeg.played))
+        move(s65tr, USB)
+        await pressing
+    assert s65tr.muted_speakers == 0
+    assert not bluez.open
+    assert s65tr.function == USB
+
+
+async def test_turning_off_puts_the_input_back_first(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+) -> None:
+    with slow_follow_up():
+        await press(hass, MAIN)
+        await hass.services.async_call(
+            MP_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+        )
+    assert not bluez.open
+    assert s65tr.switched_off_on == EARC
+
+
+async def test_unloading_ends_a_test(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+    ffmpeg: FakeFfmpeg,
+) -> None:
+    ffmpeg.behave(play="exec sleep 60")
+    with patch(f"{AUDIO}.PLAY_TIMEOUT", 30):
+        pressing = hass.async_create_task(press(hass, REAR_LEFT))
+        await wait_for(lambda: s65tr.muted_speakers == 0x13)
+        await hass.config_entries.async_unload(ready.entry_id)
+        await pressing
+    assert s65tr.muted_speakers == 0
+    assert s65tr.function == EARC
+    assert not bluez.open
+
+
+async def test_a_dropped_connection_ends_a_test(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
+    bluez: FakeBlueZ,
+) -> None:
+    with slow_follow_up():
+        await press(hass, MAIN)
+        assert s65tr.link is not None
+        s65tr.link.drop()
+        await wait_for(lambda: not bluez.open)
+    assert bluez.calls == ["ConnectProfile", "DisconnectProfile"]
+    assert last_input(ready) == "Optical/HDMI ARC"
 
 
 async def test_bluez_refusing_audio_plays_nothing(
     hass: HomeAssistant,
-    mock_client: FakeSoundbar,
-    config_entry: MockConfigEntry,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
 ) -> None:
     bluez.refuse = "org.bluez.Error.NotAvailable"
-    await setup(hass, config_entry)
     with pytest.raises(HomeAssistantError, match="NotAvailable"):
-        await press(hass)
+        await press(hass, MAIN)
     assert ffmpeg.played == []
-    assert bluez.members == ["ConnectProfile", "DisconnectProfile"]
+    assert mutes(s65tr) == []
     assert not bluez.open
 
 
-async def test_an_output_not_listed_is_tried_by_its_usual_name(
+@pytest.mark.parametrize(
+    ("behaviour", "error"),
+    [
+        ({"lists": "alsa_output.hdmi"}, "does not list the soundbar"),
+        ({"play": "echo broken; exit 1"}, "broken"),
+        ({"play": "exec sleep 60"}, "did not finish"),
+    ],
+)
+async def test_a_failed_test_puts_everything_back_at_once(
     hass: HomeAssistant,
-    mock_client: FakeSoundbar,
-    config_entry: MockConfigEntry,
+    s65tr: FakeSoundbar,
+    ready: MockConfigEntry,
     bluez: FakeBlueZ,
     ffmpeg: FakeFfmpeg,
+    behaviour: dict[str, str],
+    error: str,
 ) -> None:
-    ffmpeg.behave(lists="alsa_output.hdmi", play="exit 1")
-    await setup(hass, config_entry)
-    with pytest.raises(HomeAssistantError, match=f"could not play to {OUTPUT}"):
-        await press(hass)
-    assert OUTPUT in ffmpeg.played
-    assert bluez.members == ["ConnectProfile", "DisconnectProfile"]
+    ffmpeg.behave(**behaviour)
+    with slow_follow_up(), pytest.raises(HomeAssistantError, match=error):
+        await press(hass, MAIN)
+    assert s65tr.muted_speakers == 0
+    assert s65tr.function == EARC
+    assert not bluez.open
 
 
-async def test_ffmpeg_that_hangs_is_stopped(
+@pytest.mark.usefixtures("mock_client")
+async def test_speakers_reported_muted_outside_a_test_are_unmuted(
+    hass: HomeAssistant, s65tr: FakeSoundbar, offered: MockConfigEntry
+) -> None:
+    # With the speaker mute flag, the muted speakers are asked for at start-up.
+    s65tr.feature_flags_2 = bytes([0x07])
+    s65tr.muted_speakers = 0x1A
+    await setup(hass, offered)
+    await wait_for(lambda: s65tr.muted_speakers == 0)
+    await hass.config_entries.async_unload(offered.entry_id)
+
+
+@pytest.mark.usefixtures("mock_client")
+async def test_a_g1_has_no_speaker_test(
     hass: HomeAssistant,
-    mock_client: FakeSoundbar,
+    soundbar: FakeSoundbar,
     config_entry: MockConfigEntry,
-    bluez: FakeBlueZ,
-    ffmpeg: FakeFfmpeg,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    ffmpeg.behave(play="echo stuck; exec sleep 60")
+    # A button of an earlier test build, which a G1 no longer gets.
+    config_entry.add_to_hass(hass)
+    old = entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        config_entry.domain,
+        f"{ADDRESS}_test_tone",
+        config_entry=config_entry,
+    )
     await setup(hass, config_entry)
-    with pytest.raises(HomeAssistantError, match="(?s)did not finish.*stuck"):
-        await press(hass)
-    assert bluez.members == ["ConnectProfile", "DisconnectProfile"]
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(old.entity_id) is None
+    assert hass.states.get(MAIN) is None
+    assert not config_entry.data[CONF_FEATURES]["speaker_mute"]
+    assert mutes(soundbar) == []
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_client")
+async def test_buttons_follow_the_speakers(
+    hass: HomeAssistant,
+    s65tr: FakeSoundbar,
+    offered: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    # No rear level and no rear speaker state flag: no rear buttons.
+    flags = bytearray(s65tr.feature_flags)
+    flags[3] &= ~0x80
+    s65tr.feature_flags = bytes(flags)
+    s65tr.feature_flags_2 = bytes([0x01])
+    await setup(hass, offered)
+    # The stored features change, so the entry reloads with them.
+    await wait_for(
+        lambda: (
+            hass.states.get(REAR_LEFT) is None
+            and hass.states.get(SUBWOOFER) is not None
+        ),
+        timeout=5,
+    )
+    assert hass.states.get(MAIN) is not None
+    assert entity_registry.async_get(REAR_RIGHT) is None
+    assert entity_registry.async_get(REARS) is None
+    entry = entity_registry.async_get(MAIN)
+    assert entry is not None
+    assert entry.entity_category == er.EntityCategory.DIAGNOSTIC
+    await hass.config_entries.async_unload(offered.entry_id)

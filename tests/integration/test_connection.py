@@ -6,19 +6,21 @@ import asyncio
 from unittest.mock import patch
 
 from bluetooth_classic import ClassicDevice
-from lg_soundbar_bluetooth import (
-    Feature,
-    Level,
-    SoundbarState,
-    UtilityCommand,
-)
-from lg_soundbar_bluetooth.testing import FakeSoundbar
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.lg_soundbar_bluetooth.connection import features_from_state
 from custom_components.lg_soundbar_bluetooth.const import (
     CONF_AUTO_CONNECT,
     CONF_SCAN_INTERVAL,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth import (
+    Feature,
+    Level,
+    SoundbarState,
+    UtilityCommand,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    FakeSoundbar,
 )
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant

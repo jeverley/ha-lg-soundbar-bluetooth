@@ -7,8 +7,6 @@ from functools import partial
 from unittest.mock import AsyncMock, patch
 
 from bluetooth_classic import BluetoothClassicError, ClassicDevice
-from lg_soundbar_bluetooth import LGSoundbar
-from lg_soundbar_bluetooth.testing import ADDRESS, FakeSoundbar
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -16,6 +14,13 @@ from custom_components.lg_soundbar_bluetooth.const import (
     CONF_AUTO_CONNECT,
     CONF_FEATURES,
     DOMAIN,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth import (
+    LGSoundbar,
+)
+from custom_components.lg_soundbar_bluetooth.vendor.lg_soundbar_bluetooth.testing import (
+    ADDRESS,
+    FakeSoundbar,
 )
 from homeassistant.const import CONF_ADDRESS
 
@@ -30,6 +35,7 @@ FEATURES = {
     "sleep_timer": False,
     "woofer_state": True,
     "rear_state": False,
+    "speaker_mute": False,
 }
 
 

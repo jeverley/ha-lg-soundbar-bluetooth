@@ -15,11 +15,20 @@
       }
     },
     "button": {
-      "test_tone": {
+      "test_main": {
         "default": "mdi:speaker-play"
       },
-      "test_tone_subwoofer": {
-        "default": "mdi:sine-wave"
+      "test_subwoofer": {
+        "default": "mdi:speaker-play"
+      },
+      "test_rear_left": {
+        "default": "mdi:speaker-play"
+      },
+      "test_rear_right": {
+        "default": "mdi:speaker-play"
+      },
+      "test_rears": {
+        "default": "mdi:speaker-play"
       }
     },
     "media_player": {

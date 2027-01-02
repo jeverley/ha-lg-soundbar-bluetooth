@@ -1,74 +1,104 @@
-"""Test build only: play test tones to the soundbar over Bluetooth audio.
+"""Speaker test for LG Soundbars via Bluetooth.
 
-Finds out whether Home Assistant can play to the soundbar at all. Each step
-is logged with how long it took, so a failure points to one cause.
+Plays a sound from Home Assistant on one speaker at a time, over Bluetooth
+audio, as the LG app's sound check does from a phone.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
 import contextlib
+from dataclasses import dataclass, field
 import logging
-import os
-import re
-import time
-from typing import Any, override
+from typing import override
 
-from bluetooth_classic import BluetoothClassic, BluetoothClassicError
-from dbus_fast import BusType, Message, MessageType
-from dbus_fast.aio import MessageBus
-
-from homeassistant.components.button import ButtonEntity
-from homeassistant.components.ffmpeg import get_ffmpeg_manager
-from homeassistant.const import EntityCategory
+from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from lg_soundbar_bluetooth import current_function_name
 
 from . import LGSoundbarConfigEntry
-from .const import DOMAIN
-from .entity import LGSoundbarEntity
+from .audio import AudioError, BluetoothAudio
+from .connection import LGSoundbarConnection
+from .const import (
+    CONF_FEATURES,
+    DOMAIN,
+    FEATURE_LEVELS,
+    FEATURE_REAR_STATE,
+    FEATURE_SPEAKER_MUTE,
+    FEATURE_WOOFER_STATE,
+)
+from .entity import LGSoundbarEntity, async_remove_unoffered
+from .vendor.lg_soundbar_bluetooth import (
+    Function,
+    LGSoundbarError,
+    Speaker,
+    UtilityCommand,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-# One tone at a time: a second press waits for the first to finish.
+# One test at a time: another press waits for the sound to end.
 PARALLEL_UPDATES = 1
 
-# The service a soundbar plays Bluetooth audio (A2DP) with.
-AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb"
-# The Supervisor's audio service, as Home Assistant's container sees it.
-PULSE_SERVER = "unix:/run/audio/pulse.sock"
+EVERY_SPEAKER = (
+    Speaker.MAIN | Speaker.SUBWOOFER | Speaker.REAR_LEFT | Speaker.REAR_RIGHT
+)
+# The sounds, as ffmpeg filters, as long as the LG app's. Silence follows:
+# ffmpeg disconnects without waiting for what it has buffered to play, so the
+# silence is what gets cut off.
+PINK_NOISE = (
+    "anoisesrc=color=pink:amplitude=0.25:sample_rate=48000:duration=3.4,apad=pad_dur=1"
+)
+LOW_TONE = "sine=frequency=60:sample_rate=48000:duration=3.9,volume=9dB,apad=pad_dur=1"
+# How long the soundbar stays on Bluetooth after a test, for testing another
+# speaker, before it goes back to the input it was on.
+FOLLOW_UP_SECONDS = 5.0
+# How long connecting audio has to move the soundbar to Bluetooth, and then
+# choosing Bluetooth has to, in seconds.
+MOVE_WAIT = 3.0
+# Buttons of an earlier test build.
+OBSOLETE_KEYS = ["test_tone", "test_tone_subwoofer"]
 
-# Each button's sound: pink noise, and the low tone LG's app tests a
-# subwoofer with. Silence follows: ffmpeg disconnects without waiting for what
-# it has buffered to play, so the silence is what gets cut off.
-TONES = {
-    "test_tone": (
-        "anoisesrc=color=pink:amplitude=0.25:sample_rate=48000:duration=3"
-        ",apad=pad_dur=1"
+
+@dataclass(frozen=True, kw_only=True)
+class SpeakerTestDescription(ButtonEntityDescription):
+    """Describes a speaker test button."""
+
+    speaker: Speaker
+    sound: str = PINK_NOISE
+
+
+MAIN = SpeakerTestDescription(
+    key="test_main", translation_key="test_main", speaker=Speaker.MAIN
+)
+SUBWOOFER = SpeakerTestDescription(
+    key="test_subwoofer",
+    translation_key="test_subwoofer",
+    speaker=Speaker.SUBWOOFER,
+    sound=LOW_TONE,
+)
+REARS = (
+    SpeakerTestDescription(
+        key="test_rear_left",
+        translation_key="test_rear_left",
+        speaker=Speaker.REAR_LEFT,
     ),
-    "test_tone_subwoofer": (
-        "sine=frequency=60:sample_rate=48000:duration=3.9,apad=pad_dur=1"
+    SpeakerTestDescription(
+        key="test_rear_right",
+        translation_key="test_rear_right",
+        speaker=Speaker.REAR_RIGHT,
     ),
-}
-# In milliseconds. Without a short buffer, ffmpeg hands the whole tone over
-# at once and disconnects before any of it plays.
-BUFFER = "200"
-
-CONNECT_TIMEOUT = 20.0
-# PulseAudio can wait 3 seconds for a device's other profiles.
-OUTPUT_TIMEOUT = 10.0
-OUTPUT_INTERVAL = 0.5
-# A tone and its silence take up to 5 seconds.
-PLAY_TIMEOUT = 12.0
-# When to look at the audio stream while the tone plays.
-LOOK_AFTER = 1.5
-
-
-class TestToneError(Exception):
-    """A step of the test failed."""
+    # Not in LG's app, which tests each rear on its own; the soundbar plays
+    # both rears alone as well, which checks that they are in balance.
+    SpeakerTestDescription(
+        key="test_rears",
+        translation_key="test_rears",
+        speaker=Speaker.REAR_LEFT | Speaker.REAR_RIGHT,
+    ),
+)
+ALL_KEYS = [MAIN.key, SUBWOOFER.key, *(description.key for description in REARS)]
 
 
 async def async_setup_entry(
@@ -76,246 +106,226 @@ async def async_setup_entry(
     entry: LGSoundbarConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the test tone buttons."""
-    async_add_entities(TestToneButton(entry, key) for key in TONES)
+    """Set up the speaker test when the soundbar offers it."""
+    async_remove_unoffered(hass, entry, Platform.BUTTON, OBSOLETE_KEYS)
+    features = entry.data.get(CONF_FEATURES, {})
+    if not features.get(FEATURE_SPEAKER_MUTE):
+        async_remove_unoffered(hass, entry, Platform.BUTTON, ALL_KEYS)
+        return
+    levels = set(features.get(FEATURE_LEVELS, []))
+    descriptions = [MAIN]
+    if UtilityCommand.WOOFER_LEVEL in levels or features.get(FEATURE_WOOFER_STATE):
+        descriptions.append(SUBWOOFER)
+    if UtilityCommand.REAR_LEVEL in levels or features.get(FEATURE_REAR_STATE):
+        descriptions.extend(REARS)
+    offered = {description.key for description in descriptions}
+    async_remove_unoffered(
+        hass, entry, Platform.BUTTON, [key for key in ALL_KEYS if key not in offered]
+    )
+    test = SpeakerTest(hass, entry.runtime_data.connection)
+    entry.async_on_unload(entry.runtime_data.connection.register_callback(test.update))
+    entry.async_on_unload(test.async_stop)
+    async_add_entities(
+        SpeakerTestButton(entry, description, test) for description in descriptions
+    )
 
 
-class TestToneButton(LGSoundbarEntity, ButtonEntity):
-    """Plays a tone to the whole soundbar over Bluetooth audio."""
+@dataclass
+class _Session:
+    """Tests in a row, which share one audio connection."""
 
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    audio: BluetoothAudio
+    # Whether the soundbar has reached Bluetooth since the session began.
+    on_bluetooth: bool = False
+    # Set when the soundbar leaves Bluetooth or the connection drops, or when
+    # something else needs the soundbar.
+    over: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def __init__(self, entry: LGSoundbarConfigEntry, key: str) -> None:
-        """Initialise the button."""
-        super().__init__(entry, key)
-        self._attr_translation_key = key
-        self._tone = TONES[key]
-        self._started = 0.0
-        self._last_seen = ""
 
-    def _log(self, message: str, *args: object) -> None:
-        """Log a step with the time since the press."""
-        _LOGGER.debug(
-            "Test tone +%.2f s: " + message, time.monotonic() - self._started, *args
-        )
+class SpeakerTest:
+    """Plays a sound on one speaker at a time, as the LG app's sound check does.
 
-    def _seen(self) -> str:
-        state = self.client.state
-        return (
-            f"input {current_function_name(state.function, state.selectable_functions)}"
-            f", volume {state.volume}, control connection "
-            f"{'open' if self.client.connected else 'closed'}"
-        )
+    Connects audio, which moves the soundbar to Bluetooth, mutes the other
+    speakers, plays the sound and unmutes them. The soundbar then stays on
+    Bluetooth for a few seconds, so another speaker can be tested at once,
+    before audio is disconnected and the input put back. An input chosen in
+    the meantime is left alone. Speakers the soundbar reports muted outside a
+    test (left by a test whose connection dropped) are unmuted.
+    """
+
+    def __init__(self, hass: HomeAssistant, connection: LGSoundbarConnection) -> None:
+        """Initialise the test."""
+        self._hass = hass
+        self._connection = connection
+        self._client = connection.client
+        self._lock = asyncio.Lock()
+        self._session: _Session | None = None
+        self._ending: asyncio.Task[None] | None = None
+        self._unmuting: asyncio.Task[None] | None = None
+        # Whether this connection has had its reported mute undone, so a
+        # soundbar that ignores the unmute is not asked again and again.
+        self._unmuted = False
+
+    async def async_play(self, speaker: Speaker, sound: str) -> None:
+        """Play a sound on this speaker only."""
+        async with self._lock:
+            self._cancel_ending()
+            if self._session is not None and self._session.over.is_set():
+                await self._async_end()
+            finished = False
+            try:
+                session = self._session or await self._async_begin()
+                await self._async_play_on(session, speaker, sound)
+                finished = not session.over.is_set()
+            finally:
+                if finished:
+                    self._ending = self._hass.async_create_background_task(
+                        self._async_end_later(session),
+                        "lg_soundbar_bluetooth speaker test end",
+                    )
+                else:
+                    await self._async_end()
+
+    async def _async_begin(self) -> _Session:
+        """Connect audio and have the soundbar on Bluetooth."""
+        session = _Session(BluetoothAudio(self._hass, self._client.address))
+        self._session = session
+        self._connection.borrow_input(self.async_stop)
+        await session.audio.open()
+        if not await self._async_reaches_bluetooth(session):
+            _LOGGER.debug("Connecting audio did not move the soundbar; choosing it")
+            await self._client.select_function(Function.BLUETOOTH)
+            if not await self._async_reaches_bluetooth(session):
+                raise AudioError("The soundbar did not move to Bluetooth")
+        await session.audio.find_output()
+        return session
+
+    async def _async_reaches_bluetooth(self, session: _Session) -> bool:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + MOVE_WAIT
+        while not session.over.is_set():
+            if self._on_bluetooth:
+                session.on_bluetooth = True
+                return True
+            if loop.time() > deadline:
+                return False
+            await asyncio.sleep(0.05)
+        raise AudioError("The soundbar was needed for something else")
+
+    @property
+    def _on_bluetooth(self) -> bool:
+        return self._client.state.function == Function.BLUETOOTH
+
+    async def _async_play_on(
+        self, session: _Session, speaker: Speaker, sound: str
+    ) -> None:
+        """Play the sound with the other speakers muted, until it is over."""
+        try:
+            await self._client.mute_speakers(EVERY_SPEAKER & ~speaker)
+            playing = asyncio.create_task(session.audio.play(sound))
+            over = asyncio.create_task(session.over.wait())
+            try:
+                await asyncio.wait([playing, over], return_when=asyncio.FIRST_COMPLETED)
+                if playing.done():
+                    playing.result()
+            finally:
+                playing.cancel()
+                over.cancel()
+                await asyncio.wait([playing, over])
+        finally:
+            await self._async_unmute()
+
+    async def _async_end_later(self, session: _Session) -> None:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(FOLLOW_UP_SECONDS):
+                await session.over.wait()
+        async with self._lock:
+            self._ending = None
+            await self._async_end()
+
+    async def _async_end(self) -> None:
+        """Disconnect audio and put the input back."""
+        session, self._session = self._session, None
+        if session is None:
+            return
+        try:
+            await session.audio.close()
+        finally:
+            # An input chosen since is left alone.
+            await self._connection.async_return_input(switch=self._on_bluetooth)
+
+    async def _async_unmute(self) -> None:
+        if not self._client.connected:
+            return
+        with contextlib.suppress(LGSoundbarError):
+            await self._client.mute_speakers(Speaker(0))
 
     @callback
-    def _log_change(self) -> None:
-        """Log the soundbar's input, volume or connection changing."""
-        if (seen := self._seen()) != self._last_seen:
-            self._last_seen = seen
-            self._log("soundbar now: %s", seen)
+    def update(self) -> None:
+        """Follow the soundbar: end a test it leaves, and undo a stray mute."""
+        session = self._session
+        if session is not None:
+            if not self._client.connected or (
+                session.on_bluetooth and not self._on_bluetooth
+            ):
+                session.over.set()
+            return
+        if not self._client.connected:
+            self._unmuted = False
+        elif (
+            not self._unmuted
+            and not self._lock.locked()
+            and self._client.state.muted_speakers
+        ):
+            self._unmuted = True
+            self._unmuting = self._hass.async_create_background_task(
+                self._async_unmute(), "lg_soundbar_bluetooth speaker unmute"
+            )
+
+    @callback
+    def _cancel_ending(self) -> None:
+        if self._ending is not None:
+            self._ending.cancel()
+            self._ending = None
+
+    async def async_stop(self) -> None:
+        """End a test now, and put the input back."""
+        if self._session is not None:
+            self._session.over.set()
+        async with self._lock:
+            self._cancel_ending()
+            await self._async_end()
+
+
+class SpeakerTestButton(LGSoundbarEntity, ButtonEntity):
+    """Plays a sound on one speaker."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    entity_description: SpeakerTestDescription
+
+    def __init__(
+        self,
+        entry: LGSoundbarConfigEntry,
+        description: SpeakerTestDescription,
+        test: SpeakerTest,
+    ) -> None:
+        """Initialise the button."""
+        super().__init__(entry, description.key)
+        self.entity_description = description
+        self._test = test
 
     @override
     async def async_press(self) -> None:
-        """Connect audio, play the tone and disconnect audio."""
-        self._started = time.monotonic()
-        self._last_seen = self._seen()
-        self._log("pressed for %s; soundbar: %s", self._tone, self._last_seen)
-        stop_watching = self.connection.register_callback(self._log_change)
+        """Play the sound on this speaker only."""
+        description = self.entity_description
         try:
-            await self._async_play()
-        except (BluetoothClassicError, TestToneError) as err:
-            self._log("failed: %s", err)
+            await self._command(
+                self._test.async_play(description.speaker, description.sound)
+            )
+        except AudioError as err:
+            _LOGGER.debug("Speaker test failed: %s", err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="test_tone_failed",
+                translation_key="speaker_test_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
-        finally:
-            self._log("finished; soundbar: %s", self._seen())
-            stop_watching()
-
-    async def _async_play(self) -> None:
-        # Test build only: connecting a profile belongs in bluetooth-classic.
-        # It has no call for it yet, so its D-Bus connection is shared here.
-        try:
-            bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
-        except Exception as err:
-            raise TestToneError(f"Could not connect to the system bus: {err}") from err
-        try:
-            async with BluetoothClassic(bus=bus) as bluetooth:
-                device = await bluetooth.device(self.client.address)
-            if device is None:
-                raise TestToneError("BlueZ does not know the soundbar")
-            async with self._audio(bus, device.path):
-                output = await self._async_find_output()
-                await self._async_play_to(output, bus, device.path)
-        finally:
-            bus.disconnect()
-
-    @contextlib.asynccontextmanager
-    async def _audio(self, bus: MessageBus, path: str) -> AsyncIterator[None]:
-        """Have the soundbar's audio connected, and leave it as it was found."""
-        streams = await _audio_streams(bus, path)
-        self._log("audio streams before connecting: %s", streams or "none")
-        if streams:
-            self._log("audio is already connected, so it is left connected")
-            yield
-            return
-        try:
-            await _call(bus, path, "org.bluez.Device1", "ConnectProfile", AUDIO_SINK)
-            self._log("audio profile connected")
-            self._log("audio streams: %s", await _audio_streams(bus, path) or "none")
-            yield
-        finally:
-            # Also after a failed or cancelled connect, which BlueZ may still
-            # complete.
-            try:
-                await _call(
-                    bus, path, "org.bluez.Device1", "DisconnectProfile", AUDIO_SINK
-                )
-                self._log("audio profile disconnected")
-            except TestToneError as err:
-                self._log("could not disconnect the audio profile: %s", err)
-
-    async def _async_find_output(self) -> str:
-        """Return the soundbar's output device on the audio server."""
-        address = self.client.address.replace(":", "_").lower()
-        usual = f"bluez_sink.{address.upper()}.a2dp_sink"
-        deadline = time.monotonic() + OUTPUT_TIMEOUT
-        while True:
-            process = await self._async_ffmpeg("-sinks", "pulse")
-            listing = await _async_output(process, OUTPUT_TIMEOUT)
-            # Lines such as "* name [description] (none)".
-            names: list[str] = re.findall(r"^[* ] (\S+) \[", listing, re.M)
-            found = [name for name in names if address in name.lower()]
-            if found or time.monotonic() > deadline:
-                break
-            await asyncio.sleep(OUTPUT_INTERVAL)
-        self._log("ffmpeg's list of outputs: %s", listing)
-        if not found:
-            self._log("the soundbar is not listed; trying the usual name %s", usual)
-            return usual
-        self._log(
-            "the soundbar's output is %s (%s the usual name)",
-            found[0],
-            "matches" if found[0] == usual else "not",
-        )
-        return found[0]
-
-    async def _async_play_to(self, output: str, bus: MessageBus, path: str) -> None:
-        self._log("starting ffmpeg to play to %s", output)
-        started = time.monotonic()
-        process = await self._async_ffmpeg(
-            *("-nostdin", "-nostats", "-loglevel", "verbose"),
-            *("-f", "lavfi", "-i", self._tone, "-ac", "2"),
-            *("-f", "pulse", "-buffer_duration", BUFFER, "-device", output),
-            "Home Assistant test tone",
-        )
-        playing = asyncio.create_task(_async_output(process, PLAY_TIMEOUT))
-        try:
-            await asyncio.wait([playing], timeout=LOOK_AFTER)
-            if not playing.done():
-                self._log(
-                    "audio streams while playing: %s",
-                    await _audio_streams(bus, path) or "none",
-                )
-            printed = await playing
-        finally:
-            playing.cancel()
-            await asyncio.wait([playing])
-        self._log(
-            "ffmpeg ended with code %s after %.2f s: %s",
-            process.returncode,
-            time.monotonic() - started,
-            printed,
-        )
-        if process.returncode != 0:
-            raise TestToneError(f"ffmpeg could not play to {output}")
-
-    async def _async_ffmpeg(self, *args: str) -> asyncio.subprocess.Process:
-        try:
-            return await asyncio.create_subprocess_exec(
-                get_ffmpeg_manager(self.hass).binary,
-                "-hide_banner",
-                *args,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                env={**os.environ, "PULSE_SERVER": PULSE_SERVER},
-            )
-        except OSError as err:
-            raise TestToneError(f"Could not start ffmpeg: {err}") from err
-
-
-async def _async_output(process: asyncio.subprocess.Process, timeout: float) -> str:
-    """Wait for a process to end and return what it printed."""
-    printed = bytearray()
-
-    async def read() -> None:
-        assert process.stdout
-        while chunk := await process.stdout.read(4096):
-            printed.extend(chunk)
-        await process.wait()
-
-    try:
-        async with asyncio.timeout(timeout):
-            await read()
-    except TimeoutError as err:
-        raise TestToneError(
-            f"ffmpeg did not finish in {timeout:.0f} s; it printed: "
-            f"{printed.decode(errors='replace')}"
-        ) from err
-    finally:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-            await process.wait()
-    return printed.decode(errors="replace").strip()
-
-
-async def _audio_streams(bus: MessageBus, path: str) -> list[dict[str, Any]]:
-    """Return BlueZ's audio streams with a device.
-
-    A stream's state is "active" only while audio is being sent.
-    """
-    (objects,) = await _call(
-        bus, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"
-    )
-    return [
-        {
-            key: value.value
-            for key, value in interfaces["org.bluez.MediaTransport1"].items()
-            if key in ("UUID", "State", "Codec", "Volume")
-        }
-        for object_path, interfaces in objects.items()
-        if object_path.startswith(f"{path}/")
-        and "org.bluez.MediaTransport1" in interfaces
-    ]
-
-
-async def _call(
-    bus: MessageBus, path: str, interface: str, member: str, *args: str
-) -> list[Any]:
-    """Call BlueZ and return the reply."""
-    try:
-        async with asyncio.timeout(CONNECT_TIMEOUT):
-            reply = await bus.call(
-                Message(
-                    destination="org.bluez",
-                    path=path,
-                    interface=interface,
-                    member=member,
-                    signature="s" * len(args),
-                    body=list(args),
-                )
-            )
-    except TimeoutError as err:
-        raise TestToneError(
-            f"{member} had no answer in {CONNECT_TIMEOUT:.0f} s"
-        ) from err
-    except Exception as err:
-        raise TestToneError(f"{member} failed: {err}") from err
-    if reply is None or reply.message_type == MessageType.ERROR:
-        why = f"{reply.error_name} {reply.body}" if reply else "no reply"
-        raise TestToneError(f"{member} failed: {why}")
-    return list(reply.body)
